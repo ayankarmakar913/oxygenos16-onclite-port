@@ -1,0 +1,297 @@
+name: Port OxygenOS 16 (CPH2619) to Redmi Y3 (onclite)
+
+on:
+  workflow_dispatch:
+    inputs:
+      donor_path:
+        description: 'Path inside Blomp bucket (e.g. roms/CPH2619_OOS16.zip)'
+        required: false
+        type: string
+        default: 'roms/CPH2619_OOS16.zip'
+      base_url:
+        description: 'LineageOS 23.2 (Android 16) onclite zip URL from https://gitlab.com/LineageOS-onc/android/-/releases'
+        required: true
+        type: string
+      upload_target:
+        description: 'Where to upload the final port archive'
+        required: false
+        type: choice
+        default: 'gofile'
+        options:
+          - gofile
+          - pixeldrain
+          - split_release
+      repack_fs:
+        description: 'Filesystem format for repacked dynamic/system partitions'
+        required: false
+        type: choice
+        default: 'ext4'
+        options:
+          - ext4
+          - erofs
+
+permissions:
+  contents: write
+
+concurrency:
+  group: port-oxygenos16-onclite
+  cancel-in-progress: false
+
+jobs:
+  port:
+    name: Build OxygenOS 16 Port for onclite
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Step 1 - Free runner disk space (>= 30 GB required)
+        env:
+          MIN_FREE_GB: '30'
+        run: bash scripts/01_cleanup_runner.sh
+
+      - name: Step 2 - Install porting and unpacking tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            aria2 \
+            rclone \
+            erofs-utils \
+            e2fsprogs \
+            android-sdk-libsparse-utils \
+            brotli \
+            p7zip-full \
+            unzip \
+            jq \
+            curl \
+            python3 \
+            ca-certificates
+
+          # Try installing lpunpack/lpmake from apt if available; fall back to prebuilt static binaries
+          if ! command -v lpunpack >/dev/null 2>&1 || ! command -v lpmake >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends android-tools-fsutils || true
+          fi
+
+          if ! command -v lpunpack >/dev/null 2>&1 || ! command -v lpmake >/dev/null 2>&1; then
+            echo "Installing lpunpack/lpmake from prebuilt Linux release..."
+            LP_URL="$(curl -fsSL 'https://api.github.com/repos/LonelyFool/lpunpack_and_lpmake/releases/latest' \
+              | jq -r '.assets[]?.browser_download_url | select(test("linux|x86_64|amd64"; "i"))' | head -n 1 || true)"
+            if [[ -n "${LP_URL}" ]]; then
+              mkdir -p /tmp/lptools
+              curl -fsSL "${LP_URL}" -o /tmp/lptools/lp.tar
+              tar -xf /tmp/lptools/lp.tar -C /tmp/lptools || 7z x -y -o/tmp/lptools /tmp/lptools/lp.tar >/dev/null
+              find /tmp/lptools -type f \( -name 'lpunpack' -o -name 'lpmake' \) -exec sudo install -m 0755 {} /usr/local/bin/ \;
+              rm -rf /tmp/lptools
+            else
+              echo "WARNING: Prebuilt lpunpack/lpmake not fetched automatically; super.img unpacking will fail if encountered."
+            fi
+          fi
+
+          # Install payload-dumper-go binary
+          if ! command -v payload-dumper-go >/dev/null 2>&1; then
+            PDG_URL="$(curl -fsSL 'https://api.github.com/repos/ssut/payload-dumper-go/releases/latest' \
+              | jq -r '.assets[]?.browser_download_url | select(test("linux_amd64\\.tar\\.gz$"))' | head -n 1)"
+            if [[ -z "${PDG_URL}" ]]; then
+              echo "ERROR: Could not resolve payload-dumper-go release URL." >&2
+              exit 1
+            fi
+            mkdir -p /tmp/pdg
+            curl -fsSL "${PDG_URL}" -o /tmp/pdg/pdg.tar.gz
+            tar -xzf /tmp/pdg/pdg.tar.gz -C /tmp/pdg
+            PDG_BIN="$(find /tmp/pdg -type f -name 'payload-dumper-go' | head -n 1)"
+            sudo install -m 0755 "${PDG_BIN}" /usr/local/bin/payload-dumper-go
+            rm -rf /tmp/pdg
+          fi
+
+          echo "=== Installed tool versions ==="
+          aria2c --version | head -n 1
+          rclone version | head -n 1
+          payload-dumper-go -v || true
+          command -v mkfs.erofs fsck.erofs mkfs.ext4 simg2img brotli lpunpack lpmake || true
+
+      - name: Step 3 - Download donor from Blomp & base ROM, then unpack
+        env:
+          BLOMP_ACCESS_KEY: ${{ secrets.BLOMP_ACCESS_KEY }}
+          BLOMP_SECRET_KEY: ${{ secrets.BLOMP_SECRET_KEY }}
+          BLOMP_BUCKET: ${{ secrets.BLOMP_BUCKET }}
+          DONOR_PATH: ${{ inputs.donor_path }}
+          BASE_URL: ${{ inputs.base_url }}
+        run: |
+          set -euo pipefail
+          for var in BLOMP_ACCESS_KEY BLOMP_SECRET_KEY BLOMP_BUCKET DONOR_PATH BASE_URL; do
+            if [[ -z "${!var:-}" ]]; then
+              echo "ERROR: Required variable/secret '${var}' is empty." >&2
+              exit 1
+            fi
+          done
+
+          # Guard against accidentally passing Android 17 / LineageOS 24.0 as base
+          if [[ "${BASE_URL}" == *"lineage-24"* ]]; then
+            echo "ERROR: base_url points to LineageOS 24.0 (Android 17). OxygenOS 16 requires LineageOS 23.2 (Android 16) for onclite!" >&2
+            exit 1
+          fi
+
+          mkdir -p dl work out
+          RCLONE_CONF="$(mktemp)"
+          trap 'rm -f "${RCLONE_CONF}"' EXIT
+
+          cat > "${RCLONE_CONF}" <<EOF
+          [blomp]
+          type = s3
+          provider = Other
+          access_key_id = ${BLOMP_ACCESS_KEY}
+          secret_access_key = ${BLOMP_SECRET_KEY}
+          region = us-east-1
+          endpoint = https://storage.blomp.com
+          force_path_style = true
+          EOF
+
+          DONOR_REMOTE="blomp:${BLOMP_BUCKET}/${DONOR_PATH#/}"
+          echo "Downloading donor: ${DONOR_REMOTE} -> dl/donor.zip"
+          rclone --config "${RCLONE_CONF}" copyto \
+            "${DONOR_REMOTE}" dl/donor.zip \
+            --stats 30s \
+            --stats-one-line
+          rm -f "${RCLONE_CONF}"
+          ls -lh dl/donor.zip
+
+          echo "Downloading base ROM -> dl/base.zip"
+          aria2c -x 8 -s 8 --max-tries=5 --retry-wait=5 -d dl -o base.zip "${BASE_URL}"
+          ls -lh dl/base.zip
+          df -h
+
+          # Unpack immediately deletes donor.zip, base.zip, payload.bin, and super.img intermediates
+          bash scripts/02_unpack.sh dl/donor.zip dl/base.zip work
+          rm -rf dl
+          df -h
+
+      - name: Step 4 - Debloat donor and apply CPH2619 -> onclite patches
+        run: |
+          set -euo pipefail
+          bash scripts/03_debloat.sh work configs/debloat_lists/safe_strip.txt
+          bash scripts/04_patch.sh work configs/build_prop_overrides.prop patches overlays
+          df -h
+
+      - name: Step 5 - Repack output archive
+        env:
+          UPLOAD_TARGET: ${{ inputs.upload_target }}
+          REPACK_FS: ${{ inputs.repack_fs }}
+        run: |
+          set -euo pipefail
+          SPLIT_FLAG=""
+          if [[ "${UPLOAD_TARGET}" == "split_release" ]]; then
+            SPLIT_FLAG="--split"
+          fi
+          bash scripts/05_repack.sh work out "${REPACK_FS}" ${SPLIT_FLAG}
+          ls -lh out/
+          df -h
+
+      - name: Step 6a - Upload to Gofile
+        if: inputs.upload_target == 'gofile'
+        env:
+          GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
+        run: |
+          set -euo pipefail
+          ZIP_FILE="$(find out -maxdepth 1 -type f -name '*.zip' | head -n 1)"
+          if [[ -z "${ZIP_FILE}" ]]; then
+            echo "ERROR: No output zip found in out/." >&2
+            exit 1
+          fi
+
+          SERVER="$(curl -fsSL 'https://api.gofile.io/servers' | jq -r '.data.servers[0].name // empty')"
+          if [[ -z "${SERVER}" ]]; then
+            echo "ERROR: Failed to fetch Gofile upload server." >&2
+            exit 1
+          fi
+
+          echo "Uploading ${ZIP_FILE} to https://${SERVER}.gofile.io/contents/uploadfile"
+          CURL_ARGS=(-fsSL -F "file=@${ZIP_FILE}")
+          if [[ -n "${GOFILE_TOKEN:-}" ]]; then
+            CURL_ARGS+=(-H "Authorization: Bearer ${GOFILE_TOKEN}")
+          fi
+          RESPONSE="$(curl "${CURL_ARGS[@]}" "https://${SERVER}.gofile.io/contents/uploadfile")"
+          DOWNLOAD_PAGE="$(printf '%s' "${RESPONSE}" | jq -r '.data.downloadPage // empty')"
+          if [[ -z "${DOWNLOAD_PAGE}" ]]; then
+            echo "ERROR: Gofile upload failed: ${RESPONSE}" >&2
+            exit 1
+          fi
+
+          echo "Gofile Download Page: ${DOWNLOAD_PAGE}"
+          {
+            echo "### OxygenOS 16 Port Uploaded (Gofile)"
+            echo "- File: \`$(basename "${ZIP_FILE}")\` (\`$(stat -c%s "${ZIP_FILE}")\` bytes)"
+            echo "- Download: ${DOWNLOAD_PAGE}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Step 6b - Upload to Pixeldrain
+        if: inputs.upload_target == 'pixeldrain'
+        env:
+          PIXELDRAIN_API_KEY: ${{ secrets.PIXELDRAIN_API_KEY }}
+        run: |
+          set -euo pipefail
+          ZIP_FILE="$(find out -maxdepth 1 -type f -name '*.zip' | head -n 1)"
+          if [[ -z "${ZIP_FILE}" ]]; then
+            echo "ERROR: No output zip found in out/." >&2
+            exit 1
+          fi
+
+          if [[ -z "${PIXELDRAIN_API_KEY:-}" ]]; then
+            echo "ERROR: PIXELDRAIN_API_KEY secret is required for Pixeldrain uploads." >&2
+            exit 1
+          fi
+
+          FILE_NAME="$(basename "${ZIP_FILE}")"
+          RESPONSE="$(curl -fsSL -u ":${PIXELDRAIN_API_KEY}" -T "${ZIP_FILE}" "https://pixeldrain.com/api/file/${FILE_NAME}")"
+          FILE_ID="$(printf '%s' "${RESPONSE}" | jq -r '.id // empty')"
+          if [[ -z "${FILE_ID}" ]]; then
+            echo "ERROR: Pixeldrain upload failed: ${RESPONSE}" >&2
+            exit 1
+          fi
+
+          URL="https://pixeldrain.com/u/${FILE_ID}"
+          echo "Pixeldrain URL: ${URL}"
+          {
+            echo "### OxygenOS 16 Port Uploaded (Pixeldrain)"
+            echo "- File: \`${FILE_NAME}\` (\`$(stat -c%s "${ZIP_FILE}")\` bytes)"
+            echo "- Download: ${URL}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Step 6c - Upload split archive (<1.8 GB chunks) to GitHub Release
+        if: inputs.upload_target == 'split_release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="oos16-onclite-$(date -u +%Y%m%d-%H%M%S)"
+          NOTES="$(cat <<'EOF'
+          OxygenOS 16 (`CPH2619_16.0.5.1301(EX01)`) port for Redmi Y3 (`onclite`).
+
+          Split into `<1.8 GB` chunks to stay under GitHub Releases' 2 GB single-file limit.
+
+          ### Reassemble
+          ```bash
+          cat OOS16_CPH2619_onclite_*.zip.part* > OOS16_CPH2619_onclite.zip
+          sha256sum -c SHA256SUMS.txt
+          ```
+          EOF
+          )"
+
+          mapfile -t ASSETS < <(find out -maxdepth 1 -type f \( -name '*.part*' -o -name 'SHA256SUMS.txt' \) | sort)
+          if [[ ${#ASSETS[@]} -eq 0 ]]; then
+            echo "ERROR: No split assets found in out/." >&2
+            exit 1
+          fi
+
+          gh release create "${TAG}" "${ASSETS[@]}" \
+            --title "OxygenOS 16 onclite (${TAG})" \
+            --notes "${NOTES}" \
+            --prerelease
+
+          {
+            echo "### OxygenOS 16 Split Release Created"
+            echo "- Tag: \`${TAG}\`"
+            echo "- Parts: ${#ASSETS[@]} asset(s)"
+          } >> "${GITHUB_STEP_SUMMARY}"

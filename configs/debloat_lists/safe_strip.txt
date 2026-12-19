@@ -1,0 +1,72 @@
+# Safe debloat list for OxygenOS 16 (CPH2619_16.0.5.1301(EX01)) -> Redmi Y3 (onclite)
+#
+# Syntax:
+#   - Lines starting with '#' are comments.
+#   - Bare name (e.g. SomeApp): matched case-insensitively inside app/, priv-app/, del-app/, overlay/.
+#   - Scoped path (e.g. my_product:app/SomeApp): matched inside that specific partition.
+#
+# IMPORTANT: Entries marked '# VERIFY:' are placeholders — inspect debloat_report.txt
+# from the first donor unpack run, confirm exact folder/APK names in CPH2619 OOS16,
+# and uncomment only verified entries.
+
+# ---------------------------------------------------------------------------
+# 1. AOD (Always-On Display) — IPS LCD target has no AMOLED AOD support
+# ---------------------------------------------------------------------------
+# VERIFY: OplusAOD
+# VERIFY: OnePlusAOD
+# VERIFY: AODService
+# VERIFY: AodService
+# VERIFY: *AodOverlay*
+
+# ---------------------------------------------------------------------------
+# 2. Optical UDFPS (onclite uses rear capacitive FP handled by vendor)
+# ---------------------------------------------------------------------------
+# VERIFY: UdfpsOverlay*
+# VERIFY: OnScreenFingerprint*
+# VERIFY: OplusBiometricsUdfps*
+# VERIFY: OpticalFingerprint*
+
+# ---------------------------------------------------------------------------
+# 3. Heavy AI Daemons & Smart Assistants (save 3-4 GB LPDDR3 RAM & eMMC)
+# ---------------------------------------------------------------------------
+# VERIFY: OplusAIEngine
+# VERIFY: AIUnit
+# VERIFY: AiService
+# VERIFY: Breeno*
+# VERIFY: HeyTapSpeechAssist
+# VERIFY: OplusSmartSideBar
+# VERIFY: SmartService
+# VERIFY: DeepThinker
+# VERIFY: Metis
+# VERIFY: OBrain
+
+# ---------------------------------------------------------------------------
+# 4. Telemetry, Analytics, Feedback & Diagnostics
+# ---------------------------------------------------------------------------
+# VERIFY: OplusLogKit
+# VERIFY: LogKit
+# VERIFY: Feedback
+# VERIFY: OplusFeedback
+# VERIFY: Statistics*
+# VERIFY: DCS
+# VERIFY: OplusDCS
+# VERIFY: Athena
+# VERIFY: CrashBox
+# VERIFY: QualityService
+
+# ---------------------------------------------------------------------------
+# 5. Non-essential Preloads, Heavy Live Wallpapers & Media Bloat
+# ---------------------------------------------------------------------------
+# VERIFY: *LiveWallpaper*
+# VERIFY: *AodWallpaper*
+# VERIFY: OnePlusCommunity
+# VERIFY: OnePlusStore
+# VERIFY: ZenMode
+# VERIFY: GameSpace*
+# VERIFY: HeyTapBrowser
+# VERIFY: HeyTapCloud
+# VERIFY: KeKePay*
+# VERIFY: KeKeMarket*
+# VERIFY: MyDevices
+# VERIFY: ClonePhone
+# VERIFY: OplusCast*

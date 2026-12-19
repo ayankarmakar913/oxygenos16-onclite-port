@@ -1,0 +1,37 @@
+# ROM archives and intermediate images (never commit firmware blobs)
+*.zip
+*.img
+*.bin
+*.raw
+*.sparse
+*.zst
+*.br
+*.new.dat
+*.new.dat.br
+*.transfer.list
+*.tar
+*.tar.gz
+*.tgz
+*.xz
+*.7z
+*.part*
+
+# Pipeline working directories
+dl/
+work/
+out/
+tmp/
+mnt/
+
+# Downloaded tools / temporary binaries
+oplus-ota
+payload-dumper-go
+lpunpack
+lpmake
+
+# Local credentials & rclone configs
+.rclone.conf
+rclone.conf
+.env
+*.pem
+*.key

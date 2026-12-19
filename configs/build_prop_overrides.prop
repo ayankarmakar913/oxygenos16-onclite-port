@@ -1,0 +1,29 @@
+# build_prop_overrides.prop — OxygenOS 16 (CPH2619) -> Redmi Y3 (onclite)
+# Applied across system, system_ext, and my_product build.prop files by scripts/04_patch.sh.
+#
+# Shared Qualcomm/Adreno stack:
+#   Donor: Snapdragon 695 + Adreno 619
+#   Target: Snapdragon 632 (msm8953) + Adreno 506
+#   (No MediaTek / mt6835 cleanup rules needed.)
+
+# Display scaling: 1080x2400 AMOLED -> 720x1520 IPS LCD (xhdpi)
+ro.sf.lcd_density=320
+
+# Memory tuning: keep low_ram=false to avoid OxygenOS SystemUI breakage on 3-4 GB RAM
+ro.config.low_ram=false
+
+# Disable donor Always-On Display (IPS LCD target)
+ro.vendor.oplus.aod.support=0
+persist.sys.oplus.aod.enable=0
+
+# Disable donor optical UDFPS flags (rear capacitive FP handled by LineageOS 23.2 vendor)
+ro.hardware.fp.fod=false
+persist.sys.fp.udfps.enable=0
+
+# Target identity overrides (adjust if needed for SafetyNet / Play Integrity / OOS checks)
+ro.product.system.device=onclite
+ro.product.system.model=Redmi Y3
+ro.product.system.name=onclite
+
+# Initial boot bring-up (remove/tighten once SELinux denials are resolved via logcat/dmesg)
+ro.boot.selinux=permissive

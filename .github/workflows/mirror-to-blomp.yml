@@ -1,0 +1,148 @@
+name: Mirror Donor OTA to Blomp S3
+
+on:
+  workflow_dispatch:
+    inputs:
+      donor_url:
+        description: 'Oplus downloadCheck URL for CPH2619 OxygenOS 16 full OTA (do NOT commit this URL)'
+        required: true
+        type: string
+      expected_md5:
+        description: 'Expected MD5 checksum (leave blank to skip check)'
+        required: false
+        type: string
+        default: '931229efec9803f519cd30981566e5cb'
+      remote_filename:
+        description: 'Target filename inside blomp:<bucket>/roms/'
+        required: false
+        type: string
+        default: 'CPH2619_OOS16.zip'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-to-blomp-${{ github.event.inputs.remote_filename }}
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Fetch via oplus-ota and Upload to Blomp
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        run: bash scripts/01_cleanup_runner.sh
+
+      - name: Install curl, python3, and rclone
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl python3 rclone ca-certificates
+          rclone version | head -n 1
+
+      - name: Download donor OTA with oplus-ota
+        env:
+          DONOR_URL: ${{ inputs.donor_url }}
+          EXPECTED_MD5: ${{ inputs.expected_md5 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DONOR_URL}" ]]; then
+            echo "ERROR: donor_url input is empty." >&2
+            exit 1
+          fi
+
+          curl -fsSL "https://raw.githubusercontent.com/nirupha/oplus-ota/main/oplus-ota" -o oplus-ota
+          chmod +x oplus-ota
+
+          mkdir -p dl
+          ./oplus-ota -d dl "${DONOR_URL}"
+
+          mapfile -t ZIPS < <(find dl -maxdepth 2 -type f -name '*.zip' | sort)
+          if [[ ${#ZIPS[@]} -eq 0 ]]; then
+            echo "ERROR: No .zip file found in dl/ after oplus-ota download." >&2
+            ls -lah dl/
+            exit 1
+          fi
+          if [[ ${#ZIPS[@]} -gt 1 ]]; then
+            echo "ERROR: Multiple .zip files found in dl/: ${ZIPS[*]}" >&2
+            exit 1
+          fi
+
+          ZIP_PATH="${ZIPS[0]}"
+          echo "Downloaded: ${ZIP_PATH}"
+          ls -lh "${ZIP_PATH}"
+
+          if [[ -n "${EXPECTED_MD5}" ]]; then
+            ACTUAL_MD5="$(md5sum "${ZIP_PATH}" | awk '{print tolower($1)}')"
+            WANT_MD5="$(printf '%s' "${EXPECTED_MD5}" | tr '[:upper:]' '[:lower:]')"
+            echo "Expected MD5: ${WANT_MD5}"
+            echo "Actual MD5:   ${ACTUAL_MD5}"
+            if [[ "${ACTUAL_MD5}" != "${WANT_MD5}" ]]; then
+              echo "ERROR: MD5 mismatch!" >&2
+              exit 1
+            fi
+            echo "MD5 verified OK."
+          else
+            echo "Skipping MD5 verification (expected_md5 is blank)."
+          fi
+
+          echo "ZIP_PATH=${ZIP_PATH}" >> "${GITHUB_ENV}"
+          df -h
+
+      - name: Upload to Blomp S3 and verify
+        env:
+          BLOMP_ACCESS_KEY: ${{ secrets.BLOMP_ACCESS_KEY }}
+          BLOMP_SECRET_KEY: ${{ secrets.BLOMP_SECRET_KEY }}
+          BLOMP_BUCKET: ${{ secrets.BLOMP_BUCKET }}
+          REMOTE_FILENAME: ${{ inputs.remote_filename }}
+        run: |
+          set -euo pipefail
+          for var in BLOMP_ACCESS_KEY BLOMP_SECRET_KEY BLOMP_BUCKET REMOTE_FILENAME ZIP_PATH; do
+            if [[ -z "${!var:-}" ]]; then
+              echo "ERROR: Required variable/secret '${var}' is empty." >&2
+              exit 1
+            fi
+          done
+
+          if [[ "${REMOTE_FILENAME}" == *"/"* || "${REMOTE_FILENAME}" == *".."* ]]; then
+            echo "ERROR: remote_filename must be a plain filename without slashes or '..'." >&2
+            exit 1
+          fi
+
+          RCLONE_CONF="$(mktemp)"
+          trap 'rm -f "${RCLONE_CONF}"; rm -rf dl oplus-ota' EXIT
+
+          cat > "${RCLONE_CONF}" <<EOF
+          [blomp]
+          type = s3
+          provider = Other
+          access_key_id = ${BLOMP_ACCESS_KEY}
+          secret_access_key = ${BLOMP_SECRET_KEY}
+          region = us-east-1
+          endpoint = https://storage.blomp.com
+          force_path_style = true
+          EOF
+
+          REMOTE_TARGET="blomp:${BLOMP_BUCKET}/roms/${REMOTE_FILENAME}"
+          echo "Uploading ${ZIP_PATH} -> ${REMOTE_TARGET}"
+
+          rclone --config "${RCLONE_CONF}" copyto \
+            "${ZIP_PATH}" "${REMOTE_TARGET}" \
+            --s3-chunk-size 100M \
+            --s3-upload-concurrency 4 \
+            --stats 30s \
+            --stats-one-line
+
+          echo "Verifying remote object..."
+          rclone --config "${RCLONE_CONF}" ls "${REMOTE_TARGET}"
+
+          {
+            echo "### Blomp Mirror Complete"
+            echo "- Remote path: \`roms/${REMOTE_FILENAME}\`"
+            echo "- Local file size: \`$(stat -c%s "${ZIP_PATH}")\` bytes"
+          } >> "${GITHUB_STEP_SUMMARY}"
