@@ -9,9 +9,10 @@ on:
         type: string
         default: 'roms/CPH2619_OOS16.zip'
       base_url:
-        description: 'LineageOS 23.2 (Android 16) onclite zip URL from https://gitlab.com/LineageOS-onc/android/-/releases'
-        required: true
+        description: 'LineageOS 23.2 (Android 16) onclite zip URL (default: 2026-09-29 STABLE 3)'
+        required: false
         type: string
+        default: 'https://github.com/LineageOS-onc/android/releases/download/2026-09-29/lineage-23.2-20260929-HADADRELEASE-onclite.zip'
       upload_target:
         description: 'Where to upload the final port archive'
         required: false
