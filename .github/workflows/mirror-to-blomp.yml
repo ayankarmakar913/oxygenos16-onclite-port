@@ -4,19 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       donor_url:
-        description: 'Oplus downloadCheck URL for CPH2619 OxygenOS 16 full OTA (do NOT commit this URL)'
+        description: 'Oplus downloadCheck URL for OxygenOS 16 full OTA (do NOT commit this URL)'
         required: true
         type: string
       expected_md5:
         description: 'Expected MD5 checksum (leave blank to skip check)'
         required: false
         type: string
-        default: '931229efec9803f519cd30981566e5cb'
+        default: 'c57e6cf9f53efd7dd32b6cd2b93b4a39'
       remote_filename:
         description: 'Target filename inside blomp:<bucket>/roms/'
         required: false
         type: string
-        default: 'CPH2619_OOS16.zip'
+        default: 'CPH2621_OOS16.zip'
 
 permissions:
   contents: read
@@ -45,37 +45,55 @@ jobs:
           sudo apt-get install -y --no-install-recommends curl python3 rclone ca-certificates
           rclone version | head -n 1
 
-      - name: Download donor OTA with oplus-ota
+      - name: Download donor OTA with curl (GET only)
         env:
           DONOR_URL: ${{ inputs.donor_url }}
           EXPECTED_MD5: ${{ inputs.expected_md5 }}
+          REMOTE_FILENAME: ${{ inputs.remote_filename }}
         run: |
           set -euo pipefail
           if [[ -z "${DONOR_URL}" ]]; then
             echo "ERROR: donor_url input is empty." >&2
             exit 1
           fi
+          if [[ -z "${REMOTE_FILENAME}" || "${REMOTE_FILENAME}" == *"/"* || "${REMOTE_FILENAME}" == *".."* ]]; then
+            echo "ERROR: remote_filename must be a plain filename without slashes or '..'." >&2
+            exit 1
+          fi
 
-          curl -fsSL "https://raw.githubusercontent.com/nirupha/oplus-ota/main/oplus-ota" -o oplus-ota
-          chmod +x oplus-ota
+          echo "Resolving 302 redirect via GET (no HEAD)..."
+          REAL_URL="$(curl -sS --http1.1 -o /dev/null -w '%{redirect_url}' -H 'userId: oplus-ota|16002018' "${DONOR_URL}")"
+          if [[ -z "${REAL_URL}" ]]; then
+            echo "ERROR: Empty redirect URL from downloadCheck. Debug response (GET):" >&2
+            DEBUG_HDR="$(mktemp)"
+            DEBUG_BODY="$(mktemp)"
+            curl -sS --http1.1 -D "${DEBUG_HDR}" -o "${DEBUG_BODY}" -H 'userId: oplus-ota|16002018' "${DONOR_URL}" || true
+            echo "--- Response headers ---" >&2
+            cat "${DEBUG_HDR}" >&2
+            echo "--- Response body (first 500 bytes) ---" >&2
+            head -c 500 "${DEBUG_BODY}" >&2
+            echo "" >&2
+            rm -f "${DEBUG_HDR}" "${DEBUG_BODY}"
+            exit 1
+          fi
+          echo "Resolved signed URL host: $(printf '%s' "${REAL_URL}" | sed -E 's|^https?://([^/]+).*|\1|')"
 
           mkdir -p dl
-          ./oplus-ota -d dl "${DONOR_URL}"
+          ZIP_PATH="dl/${REMOTE_FILENAME}"
+          echo "Downloading to ${ZIP_PATH}..."
+          curl -fL --http1.1 -C - --retry 5 --retry-delay 5 -o "${ZIP_PATH}" "${REAL_URL}"
 
-          mapfile -t ZIPS < <(find dl -maxdepth 2 -type f -name '*.zip' | sort)
-          if [[ ${#ZIPS[@]} -eq 0 ]]; then
-            echo "ERROR: No .zip file found in dl/ after oplus-ota download." >&2
-            ls -lah dl/
-            exit 1
-          fi
-          if [[ ${#ZIPS[@]} -gt 1 ]]; then
-            echo "ERROR: Multiple .zip files found in dl/: ${ZIPS[*]}" >&2
-            exit 1
-          fi
-
-          ZIP_PATH="${ZIPS[0]}"
-          echo "Downloaded: ${ZIP_PATH}"
+          FILE_SIZE="$(stat -c%s "${ZIP_PATH}")"
+          echo "Downloaded: ${ZIP_PATH} (${FILE_SIZE} bytes)"
           ls -lh "${ZIP_PATH}"
+
+          MIN_BYTES=1073741824
+          if (( FILE_SIZE < MIN_BYTES )); then
+            echo "ERROR: Downloaded file is smaller than 1 GB (${FILE_SIZE} bytes). First 500 bytes:" >&2
+            head -c 500 "${ZIP_PATH}" >&2
+            echo "" >&2
+            exit 1
+          fi
 
           if [[ -n "${EXPECTED_MD5}" ]]; then
             ACTUAL_MD5="$(md5sum "${ZIP_PATH}" | awk '{print tolower($1)}')"
