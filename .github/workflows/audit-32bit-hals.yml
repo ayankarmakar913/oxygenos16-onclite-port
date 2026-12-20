@@ -1,0 +1,452 @@
+name: Audit 32-bit Vendor HALs (LineageOS 23.2 onclite)
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'LineageOS 23.2 (Android 16) onclite zip URL'
+        required: false
+        type: string
+        default: 'https://github.com/LineageOS-onc/android/releases/download/2026-09-29/lineage-23.2-20260929-HADADRELEASE-onclite.zip'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-32bit-hals-onclite
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Audit ELF32 HAL DT_NEEDED closure & sizes
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Step 1 - Install tools (aria2, brotli, p7zip, binutils, e2fsprogs, erofs-utils)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            aria2 \
+            brotli \
+            p7zip-full \
+            unzip \
+            binutils \
+            e2fsprogs \
+            erofs-utils \
+            python3 \
+            file
+
+      - name: Step 2 - Download & unpack LineageOS 23.2 system.img and vendor.img
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/tmp work/imgs work/mnt_sys work/mnt_ven work/mnt_apex out
+          aria2c -x 8 -s 8 --max-tries=5 --retry-wait=3 --file-allocation=none \
+            -d work -o base.zip "${BASE_URL}"
+          ls -lh work/base.zip
+
+          convert_part() {
+            local name="$1"
+            local listing
+            listing="$(7z l -ba work/base.zip)"
+            if grep -qE "[[:space:]]${name}\.new\.dat\.br$" <<<"${listing}"; then
+              echo "=== [${name}] brotli sparse dat ==="
+              7z e -y work/base.zip "${name}.new.dat.br" "${name}.transfer.list" -owork/tmp >/dev/null
+              brotli -d "work/tmp/${name}.new.dat.br" -o "work/tmp/${name}.new.dat"
+              rm -f "work/tmp/${name}.new.dat.br"
+              python3 - "work/tmp/${name}.transfer.list" "work/tmp/${name}.new.dat" "work/imgs/${name}.img" <<'PY'
+          import sys
+          tl_path, dat_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+          BS = 4096
+          def parse_range(raw):
+              nums = [int(x) for x in raw.split(",")]
+              assert nums[0] == len(nums) - 1, f"bad range {raw}"
+              return [(nums[i], nums[i+1]) for i in range(1, nums[0], 2)]
+          cmds, max_blk = [], 0
+          with open(tl_path, "r", encoding="utf-8") as tl:
+              ver = int(tl.readline().strip())
+              total = int(tl.readline().strip())
+              if ver >= 2:
+                  tl.readline(); tl.readline()
+              for line in tl:
+                  parts = line.strip().split(" ")
+                  if parts and parts[0] in ("erase", "new", "zero"):
+                      rng = parse_range(parts[1])
+                      cmds.append((parts[0], rng))
+                      for _, e in rng:
+                          max_blk = max(max_blk, e)
+          max_blk = max(max_blk, total)
+          with open(out_path, "wb") as out, open(dat_path, "rb") as dat:
+              out.truncate(max_blk * BS)
+              for cmd, rng in cmds:
+                  if cmd != "new":
+                      continue
+                  for b, e in rng:
+                      out.seek(b * BS)
+                      rem = (e - b) * BS
+                      while rem > 0:
+                          chunk = dat.read(min(rem, 4 * 1024 * 1024))
+                          if not chunk:
+                              raise EOFError("EOF in new.dat")
+                          out.write(chunk)
+                          rem -= len(chunk)
+          print(f"Converted {out_path} ({max_blk * BS} bytes)")
+          PY
+              rm -f "work/tmp/${name}.new.dat" "work/tmp/${name}.transfer.list"
+            elif grep -qE "[[:space:]]${name}\.img$" <<<"${listing}"; then
+              echo "=== [${name}] raw/sparse img ==="
+              7z e -y work/base.zip "${name}.img" -owork/imgs >/dev/null
+            else
+              echo "ERROR: ${name} not found in base.zip" >&2
+              exit 1
+            fi
+          }
+
+          convert_part system
+          convert_part vendor
+          rm -f work/base.zip
+          ls -lh work/imgs/
+          sudo mount -o loop,ro work/imgs/system.img work/mnt_sys
+          sudo mount -o loop,ro work/imgs/vendor.img work/mnt_ven
+          echo "=== Mounted system root ==="
+          ls -la work/mnt_sys
+          if [ -d work/mnt_sys/system/apex ]; then
+            SYS_ROOT="work/mnt_sys/system"
+          else
+            SYS_ROOT="work/mnt_sys"
+          fi
+          echo "SYS_ROOT=${SYS_ROOT}"
+          echo "=== Vendor props ==="
+          grep -E "ro\.vndk|ro\.vendor\.api_level|ro\.product\.first_api_level|ro\.zygote|ro\.product\.cpu" work/mnt_ven/build.prop || true
+          echo "=== System /apex listing ==="
+          ls -la "${SYS_ROOT}/apex/" || true
+          echo "=== System_ext /apex listing ==="
+          ls -la "${SYS_ROOT}/system_ext/apex/" 2>/dev/null || true
+          echo "=== System /bin/linker* ==="
+          ls -la "${SYS_ROOT}/bin/linker"* || true
+
+      - name: Step 3 - Extract 32-bit runtime/VNDK APEXes & compute full ELF32 DT_NEEDED closure
+        run: |
+          set -euo pipefail
+          if [ -d work/mnt_sys/system/apex ]; then
+            SYS_ROOT="$(pwd)/work/mnt_sys/system"
+          else
+            SYS_ROOT="$(pwd)/work/mnt_sys"
+          fi
+          VEN_ROOT="$(pwd)/work/mnt_ven"
+          APEX_EXT="$(pwd)/work/apex_ext"
+          mkdir -p "${APEX_EXT}"
+
+          extract_apex() {
+            local apex_path="$1"
+            local tag="$2"
+            local dest="${APEX_EXT}/${tag}"
+            mkdir -p "${dest}/unzip" "${dest}/fs"
+            if [ ! -f "${apex_path}" ]; then
+              echo "SKIP missing apex: ${apex_path}"
+              return 0
+            fi
+            echo "Extracting APEX ${tag}: ${apex_path} ($(stat -c%s "${apex_path}") bytes)"
+            unzip -q -o "${apex_path}" apex_payload.img -d "${dest}/unzip" || { echo "no apex_payload.img in ${apex_path}"; return 0; }
+            local magic
+            magic="$(python3 -c 'import struct,sys; f=open(sys.argv[1],"rb"); f.seek(1024); print(hex(struct.unpack("<I",f.read(4))[0]))' "${dest}/unzip/apex_payload.img")"
+            echo "  payload magic=${magic} size=$(stat -c%s "${dest}/unzip/apex_payload.img")"
+            if [ "${magic}" = "0xe0f5e1e2" ]; then
+              sudo mount -t erofs -o loop,ro "${dest}/unzip/apex_payload.img" "${dest}/fs"
+            else
+              sudo mount -t ext4 -o loop,ro "${dest}/unzip/apex_payload.img" "${dest}/fs"
+            fi
+          }
+
+          # Extract runtime + any vndk/i18n/tzdata/statsd/conscrypt/art APEXes if present (only need runtime + vndk + adbd/etc; check all)
+          for a in "${SYS_ROOT}"/apex/*.apex "${SYS_ROOT}"/system_ext/apex/*.apex; do
+            [ -f "$a" ] || continue
+            bn="$(basename "$a" .apex)"
+            case "$bn" in
+              com.android.runtime|com.android.vndk*|com.android.i18n|com.android.art*|com.android.conscrypt*|com.android.media*|com.android.os.statsd*|com.android.neuralnetworks*|com.android.resolv*)
+                extract_apex "$a" "$bn"
+                ;;
+            esac
+          done
+
+          python3 - "${SYS_ROOT}" "${VEN_ROOT}" "${APEX_EXT}" <<'PY' | tee out/32BIT_AUDIT_REPORT.txt
+          import os, sys, struct, subprocess
+          from collections import deque
+
+          sys_root, ven_root, apex_ext = sys.argv[1], sys.argv[2], sys.argv[3]
+
+          def elf_info(path):
+              try:
+                  with open(path, "rb") as f:
+                      hdr = f.read(20)
+                  if len(hdr) < 20 or hdr[:4] != b"\x7fELF":
+                      return None
+                  ei_class = hdr[4]  # 1 = ELF32, 2 = ELF64
+                  e_machine = struct.unpack_from("<H", hdr, 18)[0]
+                  return (ei_class, e_machine)
+              except Exception:
+                  return None
+
+          def dt_needed(path):
+              try:
+                  out = subprocess.check_output(["readelf", "-dW", path], text=True, stderr=subprocess.DEVNULL)
+              except Exception:
+                  return []
+              deps = []
+              for ln in out.splitlines():
+                  if "(NEEDED)" in ln and "[" in ln and "]" in ln:
+                      deps.append(ln.split("[", 1)[1].split("]", 1)[0])
+              return deps
+
+          def interp(path):
+              try:
+                  out = subprocess.check_output(["readelf", "-lW", path], text=True, stderr=subprocess.DEVNULL)
+              except Exception:
+                  return None
+              for ln in out.splitlines():
+                  if "Requesting program interpreter:" in ln:
+                      return ln.split(":", 1)[1].strip().rstrip("]")
+              return None
+
+          def real_size(path):
+              if os.path.islink(path):
+                  return 0
+              try:
+                  return os.path.getsize(path)
+              except Exception:
+                  return 0
+
+          def mib(b):
+              return f"{b / (1024*1024):.2f} MiB"
+
+          # 1. Discover ALL ELF32 executables in /vendor/bin and /vendor/bin/hw
+          print("=== 1. ALL ELF32 EXECUTABLES IN /vendor/bin & /vendor/bin/hw ===")
+          ven_elf32_execs = []
+          for sub in ("bin", "bin/hw"):
+              d = os.path.join(ven_root, sub)
+              if not os.path.isdir(d):
+                  continue
+              for fn in sorted(os.listdir(d)):
+                  p = os.path.join(d, fn)
+                  if not os.path.isfile(p) or os.path.islink(p):
+                      continue
+                  info = elf_info(p)
+                  if info and info[0] == 1:
+                      itp = interp(p)
+                      ven_elf32_execs.append(p)
+                      print(f"  /vendor/{sub}/{fn}  ({os.path.getsize(p):,} B, machine={info[1]}, interp={itp})")
+          print(f"Total vendor ELF32 executables: {len(ven_elf32_execs)}")
+
+          # 2. Check /system/lib, /system/system_ext/lib, /system/product/lib, and extracted APEX 32-bit libs
+          print("\n=== 2. LINEAGEOS 23.2 32-BIT RUNTIME & LIB DIRECTORIES ===")
+          def dir_stats(path):
+              if not os.path.isdir(path):
+                  return (0, 0)
+              cnt, sz = 0, 0
+              for r, _, fs in os.walk(path):
+                  for fn in fs:
+                      p = os.path.join(r, fn)
+                      if not os.path.islink(p):
+                          cnt += 1
+                          sz += real_size(p)
+              return (cnt, sz)
+
+          for label, p in [
+              ("system/lib (total)", os.path.join(sys_root, "lib")),
+              ("system/lib/bootstrap", os.path.join(sys_root, "lib/bootstrap")),
+              ("system/system_ext/lib", os.path.join(sys_root, "system_ext/lib")),
+              ("system/product/lib", os.path.join(sys_root, "product/lib")),
+              ("runtime.apex/bin", os.path.join(apex_ext, "com.android.runtime/fs/bin")),
+              ("runtime.apex/lib/bionic", os.path.join(apex_ext, "com.android.runtime/fs/lib/bionic")),
+              ("runtime.apex/lib (all)", os.path.join(apex_ext, "com.android.runtime/fs/lib")),
+          ]:
+              c, s = dir_stats(p)
+              print(f"  {label:30s}: {c:4d} files, {s:12,} B ({mib(s)})")
+
+          print("\n  --- runtime.apex/bin files ---")
+          rt_bin = os.path.join(apex_ext, "com.android.runtime/fs/bin")
+          if os.path.isdir(rt_bin):
+              for fn in sorted(os.listdir(rt_bin)):
+                  p = os.path.join(rt_bin, fn)
+                  tgt = f" -> {os.readlink(p)}" if os.path.islink(p) else ""
+                  print(f"    {fn:25s} {real_size(p):10,} B{tgt}")
+
+          print("\n  --- runtime.apex/lib/bionic files ---")
+          rt_bio = os.path.join(apex_ext, "com.android.runtime/fs/lib/bionic")
+          if os.path.isdir(rt_bio):
+              for fn in sorted(os.listdir(rt_bio)):
+                  p = os.path.join(rt_bio, fn)
+                  tgt = f" -> {os.readlink(p)}" if os.path.islink(p) else ""
+                  print(f"    {fn:25s} {real_size(p):10,} B{tgt}")
+
+          print("\n  --- extracted VNDK/other APEX lib/ sizes ---")
+          for tag in sorted(os.listdir(apex_ext)):
+              if tag == "com.android.runtime":
+                  continue
+              c, s = dir_stats(os.path.join(apex_ext, tag, "fs/lib"))
+              if c > 0:
+                  print(f"    {tag:35s}: {c:4d} files, {s:12,} B ({mib(s)})")
+
+          # 3. Build search index of 32-bit libs by category
+          # Categories: vendor (already present, 0B), runtime_bionic, system_lib, system_ext_lib, product_lib, apex:<tag>
+          lib_sources = []
+          lib_sources.append(("vendor", os.path.join(ven_root, "lib")))
+          lib_sources.append(("vendor", os.path.join(ven_root, "lib/hw")))
+          lib_sources.append(("vendor", os.path.join(ven_root, "lib/egl")))
+          lib_sources.append(("vendor", os.path.join(ven_root, "lib/soundfx")))
+          lib_sources.append(("vendor", os.path.join(ven_root, "lib/vndk-sp")))
+          lib_sources.append(("runtime_bionic", os.path.join(apex_ext, "com.android.runtime/fs/lib/bionic")))
+          lib_sources.append(("runtime_lib", os.path.join(apex_ext, "com.android.runtime/fs/lib")))
+          # VNDK apexes
+          for tag in sorted(os.listdir(apex_ext)):
+              if tag.startswith("com.android.vndk"):
+                  lib_sources.append((f"apex:{tag}", os.path.join(apex_ext, tag, "fs/lib")))
+          lib_sources.append(("system_lib", os.path.join(sys_root, "lib")))
+          lib_sources.append(("system_lib_bootstrap", os.path.join(sys_root, "lib/bootstrap")))
+          lib_sources.append(("system_ext_lib", os.path.join(sys_root, "system_ext/lib")))
+          lib_sources.append(("product_lib", os.path.join(sys_root, "product/lib")))
+          for tag in sorted(os.listdir(apex_ext)):
+              if tag != "com.android.runtime" and not tag.startswith("com.android.vndk"):
+                  lib_sources.append((f"apex:{tag}", os.path.join(apex_ext, tag, "fs/lib")))
+                  lib_sources.append((f"apex:{tag}", os.path.join(apex_ext, tag, "fs/lib/extractors")))
+
+          lib_index = {}
+          for cat, d in lib_sources:
+              if not os.path.isdir(d):
+                  continue
+              for fn in sorted(os.listdir(d)):
+                  if not fn.endswith(".so"):
+                      continue
+                  p = os.path.join(d, fn)
+                  if not os.path.exists(p):
+                      continue
+                  info = elf_info(p)
+                  if info and info[0] == 1:
+                      lib_index.setdefault(fn, []).append((cat, p, os.path.getsize(p)))
+
+          # Also check /system/bin/linker size in runtime.apex (skip symlinks)
+          linker_path = os.path.join(apex_ext, "com.android.runtime/fs/bin/linker")
+          linker_size = real_size(linker_path) if os.path.exists(linker_path) else 0
+          print(f"\n32-bit linker size: {linker_size:,} B ({mib(linker_size)}) at {linker_path}")
+
+          def run_closure(name, seeds):
+              print(f"\n================ CLOSURE: {name} ================")
+              q = deque(seeds)
+              visited_paths = set()
+              resolved_libs = {}  # soname -> (cat, path, size)
+              missing = {}        # soname -> list of requirers
+              while q:
+                  cur = q.popleft()
+                  if cur in visited_paths:
+                      continue
+                  visited_paths.add(cur)
+                  for dep in dt_needed(cur):
+                      if dep in resolved_libs:
+                          continue
+                      cands = lib_index.get(dep)
+                      if not cands:
+                          missing.setdefault(dep, []).append(os.path.basename(cur))
+                          continue
+                      # Prefer vendor if present, else runtime_bionic, else vndk, else system_lib, etc.
+                      cat, path, sz = cands[0]
+                      resolved_libs[dep] = (cat, path, sz)
+                      q.append(path)
+
+              by_cat = {}
+              for dep, (cat, path, sz) in sorted(resolved_libs.items()):
+                  by_cat.setdefault(cat, []).append((dep, sz, path))
+
+              total_non_vendor = linker_size
+              print(f"Seed ELF32 files scanned: {len(seeds)}, total ELF32 files traversed: {len(visited_paths)}")
+              for cat in sorted(by_cat):
+                  items = by_cat[cat]
+                  csz = sum(s for _, s, _ in items)
+                  if cat != "vendor":
+                      total_non_vendor += csz
+                  print(f"  [{cat:25s}] {len(items):3d} libs, {csz:12,} B ({mib(csz)})")
+              print(f"  [runtime_bin/linker       ]   1 bin , {linker_size:12,} B ({mib(linker_size)})")
+              print(f"  >>> TOTAL NON-VENDOR NEEDED: {total_non_vendor:,} B ({mib(total_non_vendor)})")
+              print(f"  >>> vs 58.00 MiB free on /system: {'FITS!' if total_non_vendor < 58*1024*1024 else f'OVER by {mib(total_non_vendor - 58*1024*1024)}'}")
+              print(f"  >>> vs 143.00 MiB free (if com.android.virt.apex 85M dropped): {'FITS!' if total_non_vendor < 143*1024*1024 else f'OVER by {mib(total_non_vendor - 143*1024*1024)}'}")
+
+              if missing:
+                  print(f"  MISSING ({len(missing)}):")
+                  for dep, reqs in sorted(missing.items()):
+                      print(f"    {dep} (needed by: {', '.join(reqs[:4])})")
+              return by_cat
+
+          # Closure A: ONLY the 5 failing ELF32 HAL executables
+          hal5_names = {
+              "android.hardware.audio.service",
+              "android.hardware.camera.provider@2.4-service",
+              "android.hardware.cas@1.2-service",
+              "android.hardware.drm-service.widevine",
+              "android.hardware.media.omx@1.0-service",
+          }
+          seeds_hal5 = [p for p in ven_elf32_execs if os.path.basename(p) in hal5_names]
+          run_closure("A: 5 FAILING ELF32 HAL EXECUTABLES ONLY (direct DT_NEEDED)", seeds_hal5)
+
+          # Closure B: 5 HALs + ALL ELF32 dlopen plugins in /vendor/lib/hw, soundfx, mediacas, mediadrm
+          plugin_dirs = ["lib/hw", "lib/soundfx", "lib/mediacas", "lib/mediadrm", "lib/egl"]
+          seeds_b = list(seeds_hal5)
+          for sub in plugin_dirs:
+              d = os.path.join(ven_root, sub)
+              if not os.path.isdir(d):
+                  continue
+              for fn in sorted(os.listdir(d)):
+                  p = os.path.join(d, fn)
+                  if os.path.isfile(p) and not os.path.islink(p):
+                      info = elf_info(p)
+                      if info and info[0] == 1:
+                          seeds_b.append(p)
+          by_cat_b = run_closure("B: 5 HALs + /vendor/lib/{hw,soundfx,mediacas,mediadrm,egl} ELF32", seeds_b)
+
+          # Closure C: ALL ELF32 files anywhere under /vendor/bin + /vendor/lib
+          seeds_c = list(ven_elf32_execs)
+          for r, _, fs in os.walk(os.path.join(ven_root, "lib")):
+              for fn in fs:
+                  p = os.path.join(r, fn)
+                  if os.path.isfile(p) and not os.path.islink(p):
+                      info = elf_info(p)
+                      if info and info[0] == 1:
+                          seeds_c.append(p)
+          by_cat_c = run_closure("C: ALL ELF32 BINARIES & .SO IN ENTIRE /vendor", seeds_c)
+
+          print("\n=== FULL LIST OF NON-VENDOR LIBS (CLOSURE C) ===")
+          for cat in sorted(by_cat_c):
+              if cat == "vendor":
+                  continue
+              print(f"\n--- [{cat}] ({len(by_cat_c[cat])} files) ---")
+              for dep, sz, path in sorted(by_cat_c[cat], key=lambda x: -x[1]):
+                  print(f"  {sz:10,} B  {dep}")
+
+          # Also check /system/lib/bootstrap contents & ld.config.txt / linkerconfig info
+          print("\n=== BOOTSTRAP / SYSTEM LIB CHECK ===")
+          boot_d = os.path.join(sys_root, "lib/bootstrap")
+          if os.path.isdir(boot_d):
+              for fn in sorted(os.listdir(boot_d)):
+                  print(f"  bootstrap/{fn}: {real_size(os.path.join(boot_d, fn)):,} B")
+          PY
+
+      - name: Step 4 - Upload audit report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-32bit-report
+          path: out/32BIT_AUDIT_REPORT.txt
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Cleanup mounts
+        if: always()
+        run: |
+          for m in work/apex_ext/*/fs work/mnt_sys work/mnt_ven; do
+            if mountpoint -q "$m" 2>/dev/null; then
+              sudo umount -l "$m" || true
+            fi
+          done
