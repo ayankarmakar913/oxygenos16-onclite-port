@@ -44,6 +44,16 @@ on:
         required: false
         type: boolean
         default: false
+      custom_kernel_url:
+        description: 'Optional URL to EROFS+LZ4HC onclite 4.19 kernel (AnyKernel3 zip or raw Image/Image.gz-dtb)'
+        required: false
+        type: string
+        default: ''
+      custom_boot_url:
+        description: 'Optional URL to prebuilt EROFS+LZ4HC onclite boot.img (overrides base boot.img)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -84,6 +94,7 @@ jobs:
             unzip \
             zip \
             cpio \
+            file \
             jq \
             curl \
             python3 \
@@ -204,13 +215,35 @@ jobs:
           rm -rf dl
           df -h
 
-      - name: Step 4 - Debloat, patch, merge A-only system, and patch boot.img cmdline
+      - name: Step 4 - Debloat, patch, merge A-only system, and patch boot.img cmdline/fstab
+        env:
+          REPACK_FS: ${{ inputs.repack_fs }}
+          CUSTOM_KERNEL_URL: ${{ inputs.custom_kernel_url }}
+          CUSTOM_BOOT_URL: ${{ inputs.custom_boot_url }}
         run: |
           set -euo pipefail
           bash scripts/03_debloat.sh work configs/debloat_lists/safe_strip.txt
           bash scripts/04_patch.sh work configs/build_prop_overrides.prop patches overlays
           bash scripts/04b_merge_system.sh work
+
+          export REPACK_FS
+          export CUSTOM_BOOT_IMG=""
+          export CUSTOM_KERNEL_PKG=""
+
+          if [[ -n "${CUSTOM_BOOT_URL}" ]]; then
+            echo "Downloading custom boot.img from custom_boot_url..."
+            curl -fL --retry 5 --retry-delay 5 -o work/custom_boot.img "${CUSTOM_BOOT_URL}"
+            CUSTOM_BOOT_IMG="work/custom_boot.img"
+          elif [[ -n "${CUSTOM_KERNEL_URL}" ]]; then
+            echo "Downloading custom kernel package from custom_kernel_url..."
+            K_OUT="work/custom_kernel_pkg"
+            [[ "${CUSTOM_KERNEL_URL}" == *.zip* ]] && K_OUT="work/custom_kernel_pkg.zip"
+            curl -fL --retry 5 --retry-delay 5 -o "${K_OUT}" "${CUSTOM_KERNEL_URL}"
+            CUSTOM_KERNEL_PKG="${K_OUT}"
+          fi
+
           bash scripts/04c_patch_boot.sh work
+          rm -f work/custom_boot.img work/custom_kernel_pkg work/custom_kernel_pkg.zip
           df -h
 
       - name: Step 5 - Repack output archive

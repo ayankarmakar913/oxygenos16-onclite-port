@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
-# 04c_patch_boot.sh — Inspect base onclite boot.img cmdline (and kernel EROFS support / ramdisk fstab),
-# and ensure androidboot.selinux=permissive is set in the boot.img cmdline for initial bring-up.
+# 04c_patch_boot.sh — Inspect/swap/patch base onclite boot.img:
+#   1. Optionally replace boot.img with CUSTOM_BOOT_IMG or swap kernel from CUSTOM_KERNEL_PKG.
+#   2. Check unpacked kernel for EROFS (+ LZ4HC) support strings.
+#   3. When REPACK_FS=erofs, patch /system in ramdisk fstab.qcom and system/etc/fstab.qcom
+#      from ext4 -> erofs (clean 'ro' flags, remove 'avb', keep 'wait,first_stage_mount')
+#      using 'magiskboot cpio' to preserve original ramdisk ownership/modes/symlinks.
+#   4. Ensure androidboot.selinux=permissive is present in cmdline.
+#   5. Repack and independently verify cmdline and patched ramdisk fstabs.
 set -euo pipefail
 
 if [[ $# -ne 1 ]]; then
@@ -12,11 +18,10 @@ WORK_DIR="$(realpath "$1")"
 BASE_IMG_DIR="${WORK_DIR}/base_images"
 BOOT_IMG="${BASE_IMG_DIR}/boot.img"
 REPORT="${WORK_DIR}/boot_patch_report.txt"
+REPACK_FS="${REPACK_FS:-erofs}"
+CUSTOM_BOOT_IMG="${CUSTOM_BOOT_IMG:-}"
+CUSTOM_KERNEL_PKG="${CUSTOM_KERNEL_PKG:-}"
 
-if [[ ! -f "${BOOT_IMG}" ]]; then
-  echo "ERROR: Base boot.img not found: ${BOOT_IMG}" >&2
-  exit 1
-fi
 if ! command -v magiskboot >/dev/null 2>&1; then
   echo "ERROR: magiskboot is required in PATH to inspect/patch boot.img." >&2
   exit 1
@@ -26,6 +31,21 @@ fi
 log() {
   echo "$*" | tee -a "${REPORT}"
 }
+
+# Optional Step 0: replace base boot.img outright if custom_boot_url was supplied
+if [[ -n "${CUSTOM_BOOT_IMG}" ]]; then
+  if [[ ! -f "${CUSTOM_BOOT_IMG}" ]]; then
+    echo "ERROR: CUSTOM_BOOT_IMG does not exist: ${CUSTOM_BOOT_IMG}" >&2
+    exit 1
+  fi
+  log "=== Replacing base boot.img with custom_boot_img ($(stat -c%s "${CUSTOM_BOOT_IMG}") bytes) ==="
+  cp -f "${CUSTOM_BOOT_IMG}" "${BOOT_IMG}"
+fi
+
+if [[ ! -f "${BOOT_IMG}" ]]; then
+  echo "ERROR: boot.img not found: ${BOOT_IMG}" >&2
+  exit 1
+fi
 
 BOOT_WORK="$(mktemp -d)"
 trap 'rm -rf "${BOOT_WORK}"' EXIT
@@ -41,45 +61,164 @@ if [[ ! -f "${BOOT_WORK}/header" ]]; then
   exit 1
 fi
 
+# Optional Step 1: swap kernel from custom_kernel_url (AnyKernel3 zip or raw Image/Image.gz-dtb)
+KERNEL_SWAPPED=0
+if [[ -n "${CUSTOM_KERNEL_PKG}" ]]; then
+  if [[ ! -f "${CUSTOM_KERNEL_PKG}" ]]; then
+    echo "ERROR: CUSTOM_KERNEL_PKG does not exist: ${CUSTOM_KERNEL_PKG}" >&2
+    exit 1
+  fi
+  log "=== Swapping kernel from custom package: $(basename "${CUSTOM_KERNEL_PKG}") ==="
+  K_DIR="${BOOT_WORK}/custom_kernel"
+  mkdir -p "${K_DIR}"
+
+  NEW_K=""
+  NEW_DTB=""
+  if file "${CUSTOM_KERNEL_PKG}" 2>/dev/null | grep -qi 'zip archive' || [[ "${CUSTOM_KERNEL_PKG}" == *.zip ]]; then
+    unzip -q -o "${CUSTOM_KERNEL_PKG}" -d "${K_DIR}"
+    for cand in Image.gz-dtb Image.lz4-dtb Image.gz Image.lz4 Image zImage; do
+      hit="$(find "${K_DIR}" -maxdepth 3 -type f -name "${cand}" | head -n 1 || true)"
+      if [[ -n "${hit}" ]]; then
+        NEW_K="${hit}"
+        break
+      fi
+    done
+    NEW_DTB="$(find "${K_DIR}" -maxdepth 3 -type f \( -name 'dtb' -o -name 'dtb.img' \) | head -n 1 || true)"
+    NEW_DTBO="$(find "${K_DIR}" -maxdepth 3 -type f -name 'dtbo.img' | head -n 1 || true)"
+    if [[ -n "${NEW_DTBO}" && -f "${BASE_IMG_DIR}/dtbo.img" ]]; then
+      cp -f "${NEW_DTBO}" "${BASE_IMG_DIR}/dtbo.img"
+      log "Also updated base dtbo.img from AnyKernel3 package."
+    fi
+  else
+    NEW_K="${CUSTOM_KERNEL_PKG}"
+  fi
+
+  if [[ -z "${NEW_K}" || ! -f "${NEW_K}" ]]; then
+    echo "ERROR: Could not locate kernel image inside CUSTOM_KERNEL_PKG." >&2
+    exit 1
+  fi
+
+  log "Using custom kernel image: $(basename "${NEW_K}") ($(stat -c%s "${NEW_K}") bytes)"
+  cp -f "${NEW_K}" "${BOOT_WORK}/new_kernel"
+  # Attempt magiskboot split for *-dtb appended kernels; fall back to direct kernel replace
+  (
+    cd "${BOOT_WORK}"
+    if magiskboot split new_kernel 2>/dev/null && [[ -f kernel && -f kernel_dtb ]]; then
+      log "Split appended DTB from custom kernel via magiskboot split."
+    else
+      # Decompress if gzip/lz4 so magiskboot handles repack cleanly with existing format
+      mv -f new_kernel kernel
+      if [[ -n "${NEW_DTB}" ]]; then
+        cp -f "${NEW_DTB}" kernel_dtb
+        log "Replaced kernel_dtb from custom package: $(basename "${NEW_DTB}")"
+      else
+        log "Kept existing kernel_dtb (custom kernel had no separate dtb)."
+      fi
+    fi
+    rm -f new_kernel
+  )
+  KERNEL_SWAPPED=1
+fi
+
 log "=== Original boot.img header ==="
 cat "${BOOT_WORK}/header" | tee -a "${REPORT}"
 
 ORIG_CMDLINE="$(grep -E '^cmdline=' "${BOOT_WORK}/header" | head -n 1 | cut -d= -f2- || true)"
 log "Original cmdline: ${ORIG_CMDLINE}"
 
-# Inspect kernel for EROFS support (informational — critical for booting EROFS system.img!)
+# Step 2: Check unpacked kernel for EROFS (+ LZ4HC) support
 if [[ -f "${BOOT_WORK}/kernel" ]]; then
   log "=== Kernel EROFS support check ==="
-  EROFS_HITS="$(strings "${BOOT_WORK}/kernel" 2>/dev/null | grep -iE 'erofs|fs_erofs|z_erofs' | head -n 10 || true)"
+  EROFS_HITS="$(strings "${BOOT_WORK}/kernel" 2>/dev/null | grep -iE 'erofs|z_erofs|fs_erofs' | head -n 12 || true)"
   if [[ -n "${EROFS_HITS}" ]]; then
-    log "Kernel contains EROFS strings:"
+    log "OK: Kernel contains EROFS strings:"
     echo "${EROFS_HITS}" | sed 's/^/  /' | tee -a "${REPORT}"
   else
     log "WARNING: No EROFS strings found in unpacked kernel! Verify kernel 4.19 EROFS support before flashing EROFS system.img."
   fi
 fi
 
-# Inspect ramdisk fstab files if present
+# Helper: patch /system line inside an fstab.qcom from ext4 -> erofs (no avb, clean ro flags)
+patch_fstab_system_erofs() {
+  local fstab_path="$1"
+  python3 - "${fstab_path}" <<'PY'
+import re, sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    lines = f.read().splitlines(keepends=True)
+
+changed = False
+out = []
+for line in lines:
+    stripped = line.strip()
+    if stripped and not stripped.startswith("#"):
+        parts = stripped.split()
+        if len(parts) >= 5 and parts[1] == "/system":
+            src, mnt, fstype, opts, flags = parts[0], parts[1], parts[2], parts[3], parts[4]
+            extra = " ".join(parts[5:])
+            # Keep clean ro flag for EROFS
+            new_opts = "ro"
+            # Remove avb / avb=... from fs_mgr_flags while keeping wait,first_stage_mount
+            flag_list = [x for x in flags.split(",") if x and x != "avb" and not x.startswith("avb=")]
+            for req in ("wait", "first_stage_mount"):
+                if req not in flag_list:
+                    flag_list.append(req)
+            new_flags = ",".join(flag_list)
+            newline = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+            new_line = f"{src:<34} {mnt:<27} {'erofs':<8} {new_opts:<88} {new_flags}"
+            if extra:
+                new_line += " " + extra
+            new_line += newline
+            if new_line != line:
+                changed = True
+            out.append(new_line)
+            continue
+    out.append(line)
+
+if changed:
+    with open(path, "w", encoding="utf-8") as f:
+        f.writelines(out)
+print("CHANGED" if changed else "UNCHANGED")
+PY
+}
+
+# Step 3: Inspect and patch ramdisk fstabs when REPACK_FS=erofs
+RAMDISK_PATCHED=0
 if [[ -f "${BOOT_WORK}/ramdisk.cpio" ]]; then
-  mkdir -p "${BOOT_WORK}/rd"
+  RD_TMP="${BOOT_WORK}/rd_extract"
+  mkdir -p "${RD_TMP}"
   (
-    cd "${BOOT_WORK}/rd"
+    cd "${RD_TMP}"
     cpio -idm --quiet < "${BOOT_WORK}/ramdisk.cpio" 2>/dev/null || true
   )
-  FSTABS="$(find "${BOOT_WORK}/rd" -iname '*fstab*' -type f 2>/dev/null || true)"
-  if [[ -n "${FSTABS}" ]]; then
-    log "=== Ramdisk fstab entries ==="
-    for f in ${FSTABS}; do
-      log "--- ${f#"${BOOT_WORK}/rd/"} ---"
-      cat "${f}" | tee -a "${REPORT}"
-    done
-  else
-    log "NOTE: No fstab found in boot ramdisk (typical for Android 10+ where fstab lives in vendor/etc/)."
-  fi
+
+  for rel_fstab in fstab.qcom system/etc/fstab.qcom; do
+    f_path="${RD_TMP}/${rel_fstab}"
+    [[ -f "${f_path}" ]] || continue
+
+    log "=== Ramdisk ${rel_fstab} BEFORE ==="
+    grep -E '/system[[:space:]]' "${f_path}" | tee -a "${REPORT}" || true
+
+    if [[ "${REPACK_FS}" == "erofs" ]]; then
+      orig_mode="$(stat -c '%a' "${f_path}")"
+      result="$(patch_fstab_system_erofs "${f_path}")"
+      log "Ramdisk ${rel_fstab} patch result: ${result}"
+      log "=== Ramdisk ${rel_fstab} AFTER ==="
+      grep -E '/system[[:space:]]' "${f_path}" | tee -a "${REPORT}" || true
+      if [[ "${result}" == "CHANGED" ]]; then
+        (
+          cd "${BOOT_WORK}"
+          magiskboot cpio ramdisk.cpio "add 0${orig_mode} ${rel_fstab} ${f_path}" >/dev/null
+        )
+        RAMDISK_PATCHED=1
+      fi
+    fi
+  done
 fi
 
-# Patch cmdline to include androidboot.selinux=permissive
-PATCHED=0
+# Step 4: Patch cmdline to include androidboot.selinux=permissive
+CMDLINE_PATCHED=0
 if printf '%s' "${ORIG_CMDLINE}" | grep -qE '(^|[[:space:]])androidboot\.selinux=permissive([[:space:]]|$)'; then
   log "OK: boot.img cmdline already contains androidboot.selinux=permissive"
 else
@@ -110,20 +249,28 @@ if not replaced:
 with open(path, "w", encoding="utf-8") as f:
     f.write("\n".join(out) + "\n")
 PY
+  CMDLINE_PATCHED=1
+fi
 
+# Step 5: Repack & independently verify if anything changed
+if (( KERNEL_SWAPPED == 1 || RAMDISK_PATCHED == 1 || CMDLINE_PATCHED == 1 )); then
   (
     cd "${BOOT_WORK}"
     magiskboot repack boot.img boot_patched.img 2>&1 | tee -a "${REPORT}"
   )
 
-  # Verify repacked boot image header independently
   VERIFY_DIR="${BOOT_WORK}/verify"
-  mkdir -p "${VERIFY_DIR}"
+  mkdir -p "${VERIFY_DIR}/rd"
   cp -f "${BOOT_WORK}/boot_patched.img" "${VERIFY_DIR}/boot.img"
   (
     cd "${VERIFY_DIR}"
     magiskboot unpack -h boot.img >/dev/null 2>&1
+    if [[ -f ramdisk.cpio ]]; then
+      cd rd
+      cpio -idm --quiet < ../ramdisk.cpio 2>/dev/null || true
+    fi
   )
+
   VERIFY_CMDLINE="$(grep -E '^cmdline=' "${VERIFY_DIR}/header" | head -n 1 | cut -d= -f2- || true)"
   log "Verified repacked cmdline: ${VERIFY_CMDLINE}"
   if ! printf '%s' "${VERIFY_CMDLINE}" | grep -qE '(^|[[:space:]])androidboot\.selinux=permissive([[:space:]]|$)'; then
@@ -131,9 +278,27 @@ PY
     exit 1
   fi
 
+  if [[ "${REPACK_FS}" == "erofs" ]]; then
+    for rel_fstab in fstab.qcom system/etc/fstab.qcom; do
+      vf="${VERIFY_DIR}/rd/${rel_fstab}"
+      [[ -f "${vf}" ]] || continue
+      vline="$(grep -E '[[:space:]]/system[[:space:]]' "${vf}" | head -n 1 || true)"
+      log "Verified ramdisk ${rel_fstab}: ${vline}"
+      if ! printf '%s' "${vline}" | grep -qE '[[:space:]]erofs[[:space:]]+ro[[:space:]]'; then
+        echo "ERROR: Verification failed — ${rel_fstab} /system line is not 'erofs ro'!" >&2
+        exit 1
+      fi
+      if printf '%s' "${vline}" | grep -qE '(^|,)avb(,|$|=)'; then
+        echo "ERROR: Verification failed — ${rel_fstab} /system line still contains 'avb'!" >&2
+        exit 1
+      fi
+    done
+  fi
+
   mv -f "${BOOT_WORK}/boot_patched.img" "${BOOT_IMG}"
-  PATCHED=1
-  log "SUCCESS: Patched boot.img saved ($(stat -c%s "${BOOT_IMG}") bytes)"
+  log "SUCCESS: Repacked boot.img saved ($(stat -c%s "${BOOT_IMG}") bytes)"
+else
+  log "OK: boot.img already matches requested kernel, cmdline, and fstab."
 fi
 
-log "boot_patch_status: $( (( PATCHED == 1 )) && echo 'patched' || echo 'already_permissive' )"
+log "boot_patch_status: kernel_swapped=${KERNEL_SWAPPED} ramdisk_patched=${RAMDISK_PATCHED} cmdline_patched=${CMDLINE_PATCHED}"

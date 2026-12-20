@@ -147,6 +147,83 @@ else
   exit 1
 fi
 
+# Patch vendor/etc/fstab.qcom /system line to erofs (ro, wait,first_stage_mount, no avb) when FS_TYPE=erofs
+if [[ "${FS_TYPE}" == "erofs" && -f "${BASE_IMG_DIR}/vendor.img" ]]; then
+  echo "=== Patching vendor/etc/fstab.qcom for EROFS /system (preserving inode & SELinux xattr) ==="
+  ven_mnt="$(mktemp -d)"
+  if sudo mount -o loop,rw "${BASE_IMG_DIR}/vendor.img" "${ven_mnt}"; then
+    ven_fstab="${ven_mnt}/etc/fstab.qcom"
+    if [[ -f "${ven_fstab}" ]]; then
+      echo "--- vendor/etc/fstab.qcom /system BEFORE ---"
+      sudo grep -E '[[:space:]]/system[[:space:]]' "${ven_fstab}" || true
+      sudo python3 - "${ven_fstab}" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    content = f.read()
+
+out = []
+changed = False
+for line in content.splitlines(keepends=True):
+    stripped = line.strip()
+    if stripped and not stripped.startswith("#"):
+        parts = stripped.split()
+        if len(parts) >= 5 and parts[1] == "/system":
+            src, mnt, _fstype, _opts, flags = parts[0], parts[1], parts[2], parts[3], parts[4]
+            extra = " ".join(parts[5:])
+            flag_list = [x for x in flags.split(",") if x and x != "avb" and not x.startswith("avb=")]
+            for req in ("wait", "first_stage_mount"):
+                if req not in flag_list:
+                    flag_list.append(req)
+            nl = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+            new_line = f"{src:<34} {mnt:<27} {'erofs':<8} {'ro':<88} {','.join(flag_list)}"
+            if extra:
+                new_line += " " + extra
+            new_line += nl
+            if new_line != line:
+                changed = True
+            out.append(new_line)
+            continue
+    out.append(line)
+
+if changed:
+    # Overwrite in place so inode, mode, uid/gid, and security.selinux xattr are preserved
+    with open(path, "r+", encoding="utf-8") as f:
+        f.seek(0)
+        f.write("".join(out))
+        f.truncate()
+print("vendor_fstab_patch:", "CHANGED" if changed else "UNCHANGED")
+PY
+      echo "--- vendor/etc/fstab.qcom /system AFTER ---"
+      v_after="$(sudo grep -E '[[:space:]]/system[[:space:]]' "${ven_fstab}" | head -n 1 || true)"
+      echo "${v_after}"
+      if ! printf '%s' "${v_after}" | grep -qE '[[:space:]]erofs[[:space:]]+ro[[:space:]]'; then
+        sudo umount "${ven_mnt}"
+        rmdir "${ven_mnt}"
+        echo "ERROR: vendor/etc/fstab.qcom /system line failed erofs ro verification!" >&2
+        exit 1
+      fi
+      if printf '%s' "${v_after}" | grep -qE '(^|,)avb(,|$|=)'; then
+        sudo umount "${ven_mnt}"
+        rmdir "${ven_mnt}"
+        echo "ERROR: vendor/etc/fstab.qcom /system line still contains avb!" >&2
+        exit 1
+      fi
+    else
+      echo "WARNING: vendor/etc/fstab.qcom not found in vendor.img!" >&2
+    fi
+    sync
+    sudo umount "${ven_mnt}"
+    rmdir "${ven_mnt}"
+    e2fsck -fy "${BASE_IMG_DIR}/vendor.img" >/dev/null || true
+  else
+    rmdir "${ven_mnt}" 2>/dev/null || true
+    echo "ERROR: Could not loop-mount vendor.img rw to patch etc/fstab.qcom!" >&2
+    exit 1
+  fi
+fi
+
 # Bundle ONLY allowed base LineageOS 23.2 onclite images (NO firmware/modem/bootloader)
 ALLOWED_BASE=(vendor.img boot.img dtbo.img vbmeta.img)
 for img_name in "${ALLOWED_BASE[@]}"; do
