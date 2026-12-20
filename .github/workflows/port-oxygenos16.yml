@@ -68,6 +68,8 @@ jobs:
         run: bash scripts/01_cleanup_runner.sh
 
       - name: Step 2 - Install porting and unpacking tools
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sudo apt-get update -qq
@@ -94,7 +96,7 @@ jobs:
 
           if ! command -v lpunpack >/dev/null 2>&1 || ! command -v lpmake >/dev/null 2>&1; then
             echo "Installing lpunpack/lpmake from prebuilt Linux release..."
-            LP_URL="$(curl -fsSL 'https://api.github.com/repos/LonelyFool/lpunpack_and_lpmake/releases/latest' \
+            LP_URL="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" 'https://api.github.com/repos/LonelyFool/lpunpack_and_lpmake/releases/latest' \
               | jq -r '.assets[]?.browser_download_url | select(test("linux|x86_64|amd64"; "i"))' | head -n 1 || true)"
             if [[ -n "${LP_URL}" ]]; then
               mkdir -p /tmp/lptools
@@ -109,7 +111,7 @@ jobs:
 
           # Install payload-dumper-go binary
           if ! command -v payload-dumper-go >/dev/null 2>&1; then
-            PDG_URL="$(curl -fsSL 'https://api.github.com/repos/ssut/payload-dumper-go/releases/latest' \
+            PDG_URL="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" 'https://api.github.com/repos/ssut/payload-dumper-go/releases/latest' \
               | jq -r '.assets[]?.browser_download_url | select(test("linux_amd64\\.tar\\.gz$"))' | head -n 1)"
             if [[ -z "${PDG_URL}" ]]; then
               echo "ERROR: Could not resolve payload-dumper-go release URL." >&2
@@ -125,7 +127,7 @@ jobs:
 
           # Install magiskboot (x86_64) from official topjohnwu/Magisk release APK
           if ! command -v magiskboot >/dev/null 2>&1; then
-            MAGISK_URL="$(curl -fsSL 'https://api.github.com/repos/topjohnwu/Magisk/releases/latest' \
+            MAGISK_URL="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" 'https://api.github.com/repos/topjohnwu/Magisk/releases/latest' \
               | jq -r '.assets[]?.browser_download_url | select(test("Magisk-v.*\\.apk$"))' | head -n 1)"
             if [[ -z "${MAGISK_URL}" ]]; then
               echo "ERROR: Could not resolve Magisk APK URL for magiskboot." >&2
