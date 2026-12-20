@@ -45,6 +45,37 @@ jobs:
           sudo apt-get install -y --no-install-recommends curl python3 rclone ca-certificates
           rclone version | head -n 1
 
+      - name: Preflight check Blomp S3 credentials
+        env:
+          BLOMP_ACCESS_KEY: ${{ secrets.BLOMP_ACCESS_KEY }}
+          BLOMP_SECRET_KEY: ${{ secrets.BLOMP_SECRET_KEY }}
+          BLOMP_BUCKET: ${{ secrets.BLOMP_BUCKET }}
+        run: |
+          set -euo pipefail
+          for var in BLOMP_ACCESS_KEY BLOMP_SECRET_KEY BLOMP_BUCKET; do
+            if [[ -z "${!var:-}" ]]; then
+              echo "ERROR: Required secret '${var}' is empty." >&2
+              exit 1
+            fi
+          done
+
+          RCLONE_CONF="$(mktemp)"
+          trap 'rm -f "${RCLONE_CONF}"' EXIT
+          cat > "${RCLONE_CONF}" <<EOF
+          [blomp]
+          type = s3
+          provider = Other
+          access_key_id = ${BLOMP_ACCESS_KEY}
+          secret_access_key = ${BLOMP_SECRET_KEY}
+          region = us-east-1
+          endpoint = https://storage.blomp.com
+          force_path_style = true
+          no_check_bucket = true
+          EOF
+
+          rclone --config "${RCLONE_CONF}" lsf "blomp:${BLOMP_BUCKET}" >/dev/null
+          echo "Blomp S3 preflight OK."
+
       - name: Download donor OTA with curl (GET only)
         env:
           DONOR_URL: ${{ inputs.donor_url }}
@@ -144,6 +175,7 @@ jobs:
           region = us-east-1
           endpoint = https://storage.blomp.com
           force_path_style = true
+          no_check_bucket = true
           EOF
 
           REMOTE_TARGET="blomp:${BLOMP_BUCKET}/roms/${REMOTE_FILENAME}"

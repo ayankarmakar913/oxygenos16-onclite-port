@@ -148,6 +148,7 @@ jobs:
           region = us-east-1
           endpoint = https://storage.blomp.com
           force_path_style = true
+          no_check_bucket = true
           EOF
 
           DONOR_REMOTE="blomp:${BLOMP_BUCKET}/${DONOR_PATH#/}"
