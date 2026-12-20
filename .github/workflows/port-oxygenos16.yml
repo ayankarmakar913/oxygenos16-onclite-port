@@ -1,13 +1,13 @@
-name: Port OxygenOS 16 (CPH2619) to Redmi Y3 (onclite)
+name: Port OxygenOS 16 (CPH2621) to Redmi Y3 (onclite)
 
 on:
   workflow_dispatch:
     inputs:
       donor_path:
-        description: 'Path inside Blomp bucket (e.g. roms/CPH2619_OOS16.zip)'
+        description: 'Path inside Blomp bucket (e.g. roms/CPH2621_OOS16.zip)'
         required: false
         type: string
-        default: 'roms/CPH2619_OOS16.zip'
+        default: 'roms/CPH2621_OOS16.zip'
       base_url:
         description: 'LineageOS 23.2 (Android 16) onclite zip URL (default: 2026-09-29 STABLE 3)'
         required: false
@@ -26,10 +26,24 @@ on:
         description: 'Filesystem format for repacked dynamic/system partitions'
         required: false
         type: choice
-        default: 'ext4'
+        default: 'erofs'
         options:
-          - ext4
           - erofs
+          - ext4
+      erofs_algo:
+        description: 'EROFS compression algorithm (lz4hc,12 / lz4hc,9 / lzma)'
+        required: false
+        type: choice
+        default: 'lz4hc,12'
+        options:
+          - lz4hc,12
+          - lz4hc,9
+          - lzma
+      skip_upload:
+        description: 'Skip final upload (useful for fast inventory/sizing passes)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -170,7 +184,7 @@ jobs:
           rm -rf dl
           df -h
 
-      - name: Step 4 - Debloat donor and apply CPH2619 -> onclite patches
+      - name: Step 4 - Debloat donor and apply CPH2621 -> onclite patches
         run: |
           set -euo pipefail
           bash scripts/03_debloat.sh work configs/debloat_lists/safe_strip.txt
@@ -179,10 +193,18 @@ jobs:
 
       - name: Step 5 - Repack output archive
         env:
+          DONOR_PATH: ${{ inputs.donor_path }}
           UPLOAD_TARGET: ${{ inputs.upload_target }}
           REPACK_FS: ${{ inputs.repack_fs }}
+          EROFS_ALGO: ${{ inputs.erofs_algo }}
         run: |
           set -euo pipefail
+          DONOR_BASE="$(basename "${DONOR_PATH}")"
+          DONOR_TAG="$(printf '%s' "${DONOR_BASE}" | grep -oE 'CPH[0-9]+' | head -n 1 || true)"
+          DONOR_TAG="${DONOR_TAG:-${DONOR_BASE%%_*}}"
+          export DONOR_TAG
+          echo "Using DONOR_TAG=${DONOR_TAG}, EROFS_ALGO=${EROFS_ALGO}"
+
           SPLIT_FLAG=""
           if [[ "${UPLOAD_TARGET}" == "split_release" ]]; then
             SPLIT_FLAG="--split"
@@ -192,7 +214,7 @@ jobs:
           df -h
 
       - name: Step 6a - Upload to Gofile
-        if: inputs.upload_target == 'gofile'
+        if: inputs.upload_target == 'gofile' && !inputs.skip_upload
         env:
           GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
         run: |
@@ -229,7 +251,7 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Step 6b - Upload to Pixeldrain
-        if: inputs.upload_target == 'pixeldrain'
+        if: inputs.upload_target == 'pixeldrain' && !inputs.skip_upload
         env:
           PIXELDRAIN_API_KEY: ${{ secrets.PIXELDRAIN_API_KEY }}
         run: |
@@ -262,20 +284,20 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Step 6c - Upload split archive (<1.8 GB chunks) to GitHub Release
-        if: inputs.upload_target == 'split_release'
+        if: inputs.upload_target == 'split_release' && !inputs.skip_upload
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TAG="oos16-onclite-$(date -u +%Y%m%d-%H%M%S)"
           NOTES="$(cat <<'EOF'
-          OxygenOS 16 (`CPH2619_16.0.5.1301(EX01)`) port for Redmi Y3 (`onclite`).
+          OxygenOS 16 (`CPH2621`) port for Redmi Y3 (`onclite`).
 
           Split into `<1.8 GB` chunks to stay under GitHub Releases' 2 GB single-file limit.
 
           ### Reassemble
           ```bash
-          cat OOS16_CPH2619_onclite_*.zip.part* > OOS16_CPH2619_onclite.zip
+          cat OOS16_*_onclite_*.zip.part* > OOS16_CPH2621_onclite.zip
           sha256sum -c SHA256SUMS.txt
           ```
           EOF

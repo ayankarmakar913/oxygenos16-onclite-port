@@ -1,72 +1,178 @@
-# Safe debloat list for OxygenOS 16 (CPH2619_16.0.5.1301(EX01)) -> Redmi Y3 (onclite)
+# Ultra-aggressive bare-bones debloat list for OxygenOS 16 (CPH2621) -> Redmi Y3 (onclite)
 #
 # Syntax:
 #   - Lines starting with '#' are comments.
-#   - Bare name (e.g. SomeApp): matched case-insensitively inside app/, priv-app/, del-app/, overlay/.
-#   - Scoped path (e.g. my_product:app/SomeApp): matched inside that specific partition.
+#   - partition:relative/path  -> removes exact path or glob inside that partition.
+#   - file-ext:<ext>           -> removes matching model/media files inside my_product,
+#                                 my_stock, product, system_ext (never touches system/lib or vendor).
+#   - BareName / *Glob*        -> matched case-insensitively inside app/, priv-app/, del-app/,
+#                                 preload/, overlay/ (shielded by core keep-list in 03_debloat.sh).
 #
-# IMPORTANT: Entries marked '# VERIFY:' are placeholders — inspect debloat_report.txt
-# from the first donor unpack run, confirm exact folder/APK names in CPH2619 OOS16,
-# and uncomment only verified entries.
+# Pass 1 uses verified CPH2621 paths + safe high-confidence names. Pass 2 will add every
+# remaining verified bloat entry discovered in the top-50 CPH2621 inventory log.
 
 # ---------------------------------------------------------------------------
-# 1. AOD (Always-On Display) — IPS LCD target has no AMOLED AOD support
+# 1. Verified AOD & Optical UDFPS Paths (CPH2621)
 # ---------------------------------------------------------------------------
-# VERIFY: OplusAOD
-# VERIFY: OnePlusAOD
-# VERIFY: AODService
-# VERIFY: AodService
-# VERIFY: *AodOverlay*
+my_stock:app/Aod
+my_product:etc/extension/feature_aod.xml
+*Aod*
+*AOD*
+*Udfps*
+*OnScreenFingerprint*
+*OpticalFingerprint*
 
 # ---------------------------------------------------------------------------
-# 2. Optical UDFPS (onclite uses rear capacitive FP handled by vendor)
+# 2. Large AI / LLM / NPU Model Files (safe extension sweep)
 # ---------------------------------------------------------------------------
-# VERIFY: UdfpsOverlay*
-# VERIFY: OnScreenFingerprint*
-# VERIFY: OplusBiometricsUdfps*
-# VERIFY: OpticalFingerprint*
+file-ext:onnx
+file-ext:gguf
+# Note: inspect .tflite / .bin hits in inventory before blindly stripping any small ISP/sensor bins.
 
 # ---------------------------------------------------------------------------
-# 3. Heavy AI Daemons & Smart Assistants (save 3-4 GB LPDDR3 RAM & eMMC)
+# 3. OnePlus / Oplus / HeyTap Non-Core Apps & AI Features
 # ---------------------------------------------------------------------------
-# VERIFY: OplusAIEngine
-# VERIFY: AIUnit
-# VERIFY: AiService
-# VERIFY: Breeno*
-# VERIFY: HeyTapSpeechAssist
-# VERIFY: OplusSmartSideBar
-# VERIFY: SmartService
-# VERIFY: DeepThinker
-# VERIFY: Metis
-# VERIFY: OBrain
+*AIUnit*
+*OplusAIEngine*
+*AiService*
+*Breeno*
+*HeyTapSpeech*
+*SmartSideBar*
+*SmartService*
+*DeepThinker*
+*Metis*
+*OBrain*
+*MindSpace*
+*AiCall*
+*AiEditor*
+*AiEraser*
+*Wallpaper*
+*Gallery*
+*Photos*
+*Notes*
+*NotePad*
+*FileManager*
+*Weather*
+*Compass*
+*SoundRecorder*
+*Recorder*
+*Calculator*
+*Calendar*
+*Music*
+*Video*
+*Browser*
+*ThemeStore*
+*Themes*
+*KeKeMarket*
+*KeKePay*
+*AppMarket*
+*GameSpace*
+*Games*
+*ZenMode*
+*ZenSpace*
+*Shelf*
+*ClonePhone*
+*BackupRestore*
+*OnePlusCommunity*
+*Community*
+*OnePlusStore*
+*Feedback*
+*LogKit*
+*OplusLogKit*
+*CrashBox*
+*QualityService*
+*Statistics*
+*DCS*
+*OplusDCS*
+*Athena*
+*IRRemote*
+*ConsumerIR*
+*HeyTapCloud*
+*OplusCloud*
+*OnePlusAccount*
+*Wallet*
+*Health*
+*KidsSpace*
+*MyDevices*
+*OplusCast*
+*PrintSpooler*
+*BuiltInPrintService*
+*DirectService*
+*QuickConnect*
+*SmartEngine*
+*OnePlusTips*
+*OplusTips*
 
 # ---------------------------------------------------------------------------
-# 4. Telemetry, Analytics, Feedback & Diagnostics
+# 4. Third-Party Preloads
 # ---------------------------------------------------------------------------
-# VERIFY: OplusLogKit
-# VERIFY: LogKit
-# VERIFY: Feedback
-# VERIFY: OplusFeedback
-# VERIFY: Statistics*
-# VERIFY: DCS
-# VERIFY: OplusDCS
-# VERIFY: Athena
-# VERIFY: CrashBox
-# VERIFY: QualityService
+*Facebook*
+*Meta*
+*Netflix*
+*Spotify*
+*LinkedIn*
+*WPS*
+*Agoda*
+*Booking*
+*Amazon*
+*TikTok*
+*Opera*
 
 # ---------------------------------------------------------------------------
-# 5. Non-essential Preloads, Heavy Live Wallpapers & Media Bloat
+# 5. Non-Core Google Apps (KEEP Play Store, GMS, GSF, WebView, ExtServices/Shared, PartnerSetup)
 # ---------------------------------------------------------------------------
-# VERIFY: *LiveWallpaper*
-# VERIFY: *AodWallpaper*
-# VERIFY: OnePlusCommunity
-# VERIFY: OnePlusStore
-# VERIFY: ZenMode
-# VERIFY: GameSpace*
-# VERIFY: HeyTapBrowser
-# VERIFY: HeyTapCloud
-# VERIFY: KeKePay*
-# VERIFY: KeKeMarket*
-# VERIFY: MyDevices
-# VERIFY: ClonePhone
-# VERIFY: OplusCast*
+*YouTube*
+*YTMusic*
+*Gmail*
+*PrebuiltGmail*
+*Maps*
+*Chrome*
+*Drive*
+*Docs*
+*Sheets*
+*Slides*
+*Meet*
+*Duo*
+*Tachyon*
+*GoogleTV*
+*Videos*
+*GoogleOne*
+*GoogleNews*
+*Newsstand*
+*GoogleHome*
+*Velvet*
+*GoogleAssistant*
+*GoogleLens*
+*Keep*
+*PrebuiltKeep*
+*AndroidAuto*
+*Gearhead*
+*Wellbeing*
+*DigitalWellbeing*
+*GooglePay*
+*GoogleWallet*
+*GPay*
+*GoogleTips*
+*GoogleFeedback*
+*SpeechServices*
+*GoogleTTS*
+*TalkBack*
+*AndroidAccessibility*
+*GooglePhotos*
+*PhotosGo*
+*SafetyHub*
+*PersonalSafety*
+*GoogleTranslate*
+*GoogleFiles*
+*FilesByGoogle*
+*GoogleCalendar*
+*CalendarGoogle*
+*GoogleClock*
+*DeskClockGoogle*
+*GoogleCalculator*
+*CalculatorGoogle*
+*GoogleRecorder*
+*Bard*
+*Gemini*
+*GoogleSearch*
+*QuickSearchBox*

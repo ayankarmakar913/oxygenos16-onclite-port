@@ -1,5 +1,6 @@
-# build_prop_overrides.prop — OxygenOS 16 (CPH2619) -> Redmi Y3 (onclite)
-# Applied across system, system_ext, and my_product build.prop files by scripts/04_patch.sh.
+# build_prop_overrides.prop — OxygenOS 16 (CPH2621) -> Redmi Y3 (onclite)
+# Single source of truth applied cleanly (no duplicates) across system, system_ext,
+# and my_product build.prop files by scripts/04_patch.sh.
 #
 # Shared Qualcomm/Adreno stack:
 #   Donor: Snapdragon 695 + Adreno 619
@@ -12,6 +13,16 @@ ro.sf.lcd_density=320
 # Memory tuning: keep low_ram=false to avoid OxygenOS SystemUI breakage on 3-4 GB RAM
 ro.config.low_ram=false
 
+# Disable blurs & GPU-heavy effects (Adreno 506 optimization)
+ro.sf.blurs_are_expensive=1
+persist.sys.sf.disable_blurs=true
+ro.surface_flinger.supports_background_blur=0
+ro.oplus.blur.enable=0
+persist.sys.oplus.blur.enable=0
+ro.launcher.blur.appLaunch=0
+persist.sys.ui.hw=true
+debug.sf.latch_unsignaled=1
+
 # Disable donor Always-On Display (IPS LCD target)
 ro.vendor.oplus.aod.support=0
 persist.sys.oplus.aod.enable=0
@@ -20,7 +31,7 @@ persist.sys.oplus.aod.enable=0
 ro.hardware.fp.fod=false
 persist.sys.fp.udfps.enable=0
 
-# Target identity overrides (adjust if needed for SafetyNet / Play Integrity / OOS checks)
+# Target identity overrides
 ro.product.system.device=onclite
 ro.product.system.model=Redmi Y3
 ro.product.system.name=onclite
