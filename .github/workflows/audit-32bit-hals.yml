@@ -221,7 +221,7 @@ jobs:
             esac
           done
 
-          python3 - "${SYS_ROOT}" "${VEN_ROOT}" "${APEX_EXT}" <<'PY' | tee out/32BIT_AUDIT_REPORT.txt
+          sudo python3 - "${SYS_ROOT}" "${VEN_ROOT}" "${APEX_EXT}" <<'PY' | tee out/32BIT_AUDIT_REPORT.txt
           import os, sys, struct, subprocess
           from collections import deque
 
