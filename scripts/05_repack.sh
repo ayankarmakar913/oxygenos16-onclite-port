@@ -190,6 +190,29 @@ PY
     genfs_ver="$(sudo cat "${ven_mnt}/etc/selinux/genfs_labels_version.txt" 2>/dev/null | tr -d '[:space:]' || echo "${plat_ver}")"
     if command -v secilc >/dev/null 2>&1 && [[ -f "${ven_cil}" ]]; then
       echo "--- Compiling precompiled_sepolicy with secilc (-c 30, mapping=${plat_ver}, genfs=${genfs_ver}) ---"
+      # Create temp copy of system_ext_sepolicy.cil dropping (typeattribute hal_imsrtp) which
+      # conflicts with concrete (type hal_imsrtp) in LineageOS 23.2 onclite vendor_sepolicy.cil.
+      # Keeping on-disk system_ext_sepolicy.cil untouched preserves system_ext .sha256 integrity.
+      TMP_SYSEXT_CIL="$(mktemp)"
+      python3 - "${SYS_ROOT}/system/system_ext/etc/selinux/system_ext_sepolicy.cil" "${ven_cil}" "${TMP_SYSEXT_CIL}" <<'PY'
+import re, sys
+se_path, ven_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(ven_path, "r", encoding="utf-8", errors="ignore") as f:
+    ven_types = set(re.findall(r"^\s*\(type\s+([a-zA-Z0-9_.-]+)\)\s*$", f.read(), re.M))
+removed = []
+kept = []
+with open(se_path, "r", encoding="utf-8", errors="ignore") as f:
+    for line in f:
+        m = re.match(r"^\s*\(typeattribute\s+([a-zA-Z0-9_.-]+)\)\s*$", line)
+        if m and m.group(1) in ven_types:
+            removed.append(m.group(1))
+            continue
+        kept.append(line)
+with open(out_path, "w", encoding="utf-8") as f:
+    f.writelines(kept)
+print(f"Filtered colliding typeattribute(s) for secilc: {removed or 'none'}")
+PY
+
       CIL_FILES=(
         "${SYS_ROOT}/system/etc/selinux/plat_sepolicy.cil"
         "${SYS_ROOT}/system/etc/selinux/mapping/${plat_ver}.cil"
@@ -197,7 +220,7 @@ PY
       for opt_cil in \
         "${SYS_ROOT}/system/etc/selinux/mapping/${plat_ver}.compat.cil" \
         "${SYS_ROOT}/system/etc/selinux/plat_sepolicy_genfs_${genfs_ver}.cil" \
-        "${SYS_ROOT}/system/system_ext/etc/selinux/system_ext_sepolicy.cil" \
+        "${TMP_SYSEXT_CIL}" \
         "${SYS_ROOT}/system/system_ext/etc/selinux/mapping/${plat_ver}.cil" \
         "${SYS_ROOT}/system/system_ext/etc/selinux/mapping/${plat_ver}.compat.cil" \
         "${SYS_ROOT}/system/product/etc/selinux/product_sepolicy.cil" \
@@ -210,6 +233,7 @@ PY
 
       TMP_POL="$(mktemp)"
       sudo secilc -m -M true -G -N -c 30 -o "${TMP_POL}" -f /dev/null "${CIL_FILES[@]}"
+      rm -f "${TMP_SYSEXT_CIL}"
       echo "Compiled precompiled_sepolicy: $(stat -c%s "${TMP_POL}") bytes" | tee -a "${SIZE_REPORT}"
       # Overwrite in place to preserve inode + u:object_r:vendor_configs_file:s0 xattr
       sudo python3 - "${TMP_POL}" "${ven_mnt}/etc/selinux/precompiled_sepolicy" <<'PY'
