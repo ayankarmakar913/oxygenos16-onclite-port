@@ -1,0 +1,382 @@
+name: Build 32-bit System-Namespace Libs Fix Zip
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'LineageOS 23.2 (Android 16) onclite zip URL'
+        required: false
+        type: string
+        default: 'https://github.com/LineageOS-onc/android/releases/download/2026-09-29/lineage-23.2-20260929-HADADRELEASE-onclite.zip'
+      system_free_mib:
+        description: 'Currently free space on /system (MiB)'
+        required: false
+        type: string
+        default: '33'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-32bit-sysns-fix-onclite
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build missing 32-bit system-namespace .so delta zip
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Step 1 - Install tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            aria2 brotli p7zip-full unzip zip attr binutils e2fsprogs erofs-utils python3
+
+      - name: Step 2 - Download & unpack LineageOS 23.2 system.img and vendor.img
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/tmp work/imgs work/mnt_sys work/mnt_ven work/stage/lib work/stage/META-INF/com/google/android out
+          aria2c -x 8 -s 8 --max-tries=5 --retry-wait=3 --file-allocation=none \
+            -d work -o base.zip "${BASE_URL}"
+          7z x -y work/base.zip -owork/tmp >/dev/null
+          rm -f work/base.zip
+
+          convert_part() {
+            local name="$1"
+            if [ -f "work/tmp/${name}.img" ]; then
+              mv "work/tmp/${name}.img" "work/imgs/${name}.img"
+            elif [ -f "work/tmp/images/${name}.img" ]; then
+              mv "work/tmp/images/${name}.img" "work/imgs/${name}.img"
+            elif [ -f "work/tmp/${name}.new.dat.br" ] && [ -f "work/tmp/${name}.transfer.list" ]; then
+              brotli -d "work/tmp/${name}.new.dat.br" -o "work/tmp/${name}.new.dat"
+              rm -f "work/tmp/${name}.new.dat.br"
+              python3 - "work/tmp/${name}.transfer.list" "work/tmp/${name}.new.dat" "work/imgs/${name}.img" <<'PY'
+          import sys
+          tl_path, dat_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+          BS = 4096
+          def parse_range(raw):
+              nums = [int(x) for x in raw.split(",")]
+              assert nums[0] == len(nums) - 1
+              return [(nums[i], nums[i+1]) for i in range(1, nums[0], 2)]
+          cmds, max_blk = [], 0
+          with open(tl_path, "r", encoding="utf-8") as tl:
+              ver = int(tl.readline().strip()); total = int(tl.readline().strip())
+              if ver >= 2: tl.readline(); tl.readline()
+              for line in tl:
+                  parts = line.strip().split(" ")
+                  if parts and parts[0] in ("erase", "new", "zero"):
+                      rng = parse_range(parts[1]); cmds.append((parts[0], rng))
+                      for _, e in rng: max_blk = max(max_blk, e)
+          max_blk = max(max_blk, total)
+          with open(out_path, "wb") as out, open(dat_path, "rb") as dat:
+              out.truncate(max_blk * BS)
+              for cmd, rng in cmds:
+                  if cmd != "new": continue
+                  for b, e in rng:
+                      out.seek(b * BS); rem = (e - b) * BS
+                      while rem > 0:
+                          chunk = dat.read(min(rem, 4 * 1024 * 1024))
+                          if not chunk: raise EOFError("EOF")
+                          out.write(chunk); rem -= len(chunk)
+          print(f"Converted {out_path} ({max_blk * BS} bytes)")
+          PY
+              rm -f "work/tmp/${name}.new.dat" "work/tmp/${name}.transfer.list"
+            else
+              echo "ERROR: ${name} not found" >&2; exit 1
+            fi
+          }
+          convert_part system
+          convert_part vendor
+          rm -rf work/tmp/*
+          sudo mount -o loop,ro work/imgs/system.img work/mnt_sys
+          sudo mount -o loop,ro work/imgs/vendor.img work/mnt_ven
+
+      - name: Step 3 - Compute strict Treble namespace-aware delta & stage missing system/lib .so files
+        env:
+          SYSTEM_FREE_MIB: ${{ inputs.system_free_mib }}
+        run: |
+          set -euo pipefail
+          if [ -d work/mnt_sys/system/apex ]; then
+            SYS_ROOT="$(pwd)/work/mnt_sys/system"
+          else
+            SYS_ROOT="$(pwd)/work/mnt_sys"
+          fi
+          VEN_ROOT="$(pwd)/work/mnt_ven"
+          APEX_EXT="$(pwd)/work/apex_ext"
+          STAGE="$(pwd)/work/stage"
+          mkdir -p "${APEX_EXT}"
+
+          for tag in com.android.runtime com.android.i18n; do
+            mkdir -p "${APEX_EXT}/${tag}/unzip" "${APEX_EXT}/${tag}/fs"
+            unzip -q -o "${SYS_ROOT}/apex/${tag}.apex" apex_payload.img -d "${APEX_EXT}/${tag}/unzip"
+            sudo mount -t ext4 -o loop,ro "${APEX_EXT}/${tag}/unzip/apex_payload.img" "${APEX_EXT}/${tag}/fs"
+          done
+
+          sudo python3 - "${SYS_ROOT}" "${VEN_ROOT}" "${APEX_EXT}" "${STAGE}" "${SYSTEM_FREE_MIB}" <<'PY' | tee out/SYSNS_DELTA_REPORT.txt
+          import os, sys, struct, subprocess, shutil, hashlib
+          from collections import deque
+
+          sys_root, ven_root, apex_ext, stage, free_mib_s = sys.argv[1:6]
+          free_mib = float(free_mib_s)
+
+          def elf_info(path):
+              try:
+                  with open(path, "rb") as f:
+                      hdr = f.read(20)
+                  if len(hdr) < 20 or hdr[:4] != b"\x7fELF":
+                      return None
+                  return (hdr[4], struct.unpack_from("<H", hdr, 18)[0])
+              except Exception:
+                  return None
+
+          def dt_needed(path):
+              try:
+                  out = subprocess.check_output(["readelf", "-dW", path], text=True, stderr=subprocess.DEVNULL)
+              except Exception:
+                  return []
+              return [ln.split("[", 1)[1].split("]", 1)[0] for ln in out.splitlines() if "(NEEDED)" in ln and "[" in ln and "]" in ln]
+
+          def sha256_file(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          def build_index(sources):
+              idx = {}
+              for cat, d in sources:
+                  if not os.path.isdir(d): continue
+                  for fn in sorted(os.listdir(d)):
+                      if not fn.endswith(".so"): continue
+                      p = os.path.join(d, fn)
+                      if not os.path.exists(p): continue
+                      info = elf_info(p)
+                      if info and info[0] == 1:
+                          idx.setdefault(fn, []).append((cat, p, os.path.getsize(p)))
+              return idx
+
+          # Namespace 1: VENDOR search index (vendor first, then LL-NDK/system)
+          ven_idx = build_index([
+              ("vendor", os.path.join(ven_root, "lib")),
+              ("vendor", os.path.join(ven_root, "lib/hw")),
+              ("vendor", os.path.join(ven_root, "lib/egl")),
+              ("vendor", os.path.join(ven_root, "lib/soundfx")),
+              ("vendor", os.path.join(ven_root, "lib/vndk-sp")),
+              ("runtime_bionic", os.path.join(apex_ext, "com.android.runtime/fs/lib/bionic")),
+              ("system_lib", os.path.join(sys_root, "lib")),
+              ("system_ext_lib", os.path.join(sys_root, "system_ext/lib")),
+              ("product_lib", os.path.join(sys_root, "product/lib")),
+              ("apex:i18n", os.path.join(apex_ext, "com.android.i18n/fs/lib")),
+          ])
+
+          # Namespace 2: SYSTEM search index (STRICTLY NO /vendor/lib/!)
+          sys_idx = build_index([
+              ("runtime_bionic", os.path.join(apex_ext, "com.android.runtime/fs/lib/bionic")),
+              ("system_lib", os.path.join(sys_root, "lib")),
+              ("system_ext_lib", os.path.join(sys_root, "system_ext/lib")),
+              ("product_lib", os.path.join(sys_root, "product/lib")),
+              ("apex:i18n", os.path.join(apex_ext, "com.android.i18n/fs/lib")),
+              ("apex:statsd", os.path.join(apex_ext, "com.android.os.statsd/fs/lib")),
+          ])
+
+          # 1. Reproduce the PREVIOUS (old) Closure C installed set (vendor-first)
+          seeds = []
+          for sub in ("bin", "bin/hw"):
+              d = os.path.join(ven_root, sub)
+              if os.path.isdir(d):
+                  for fn in sorted(os.listdir(d)):
+                      p = os.path.join(d, fn)
+                      if os.path.isfile(p) and not os.path.islink(p) and (elf_info(p) or (0,))[0] == 1:
+                          seeds.append(("vendor", p))
+          for r, _, fs in os.walk(os.path.join(ven_root, "lib")):
+              for fn in fs:
+                  p = os.path.join(r, fn)
+                  if os.path.isfile(p) and not os.path.islink(p) and (elf_info(p) or (0,))[0] == 1:
+                      seeds.append(("vendor", p))
+
+          def run_closure(ns_aware):
+              q = deque(seeds)
+              visited = set()
+              non_ven = {}  # soname -> (cat, path, sz)
+              missing = {}
+              while q:
+                  ns, cur = q.popleft()
+                  key = (ns, cur)
+                  if key in visited: continue
+                  visited.add(key)
+                  idx = sys_idx if (ns_aware and ns == "system") else ven_idx
+                  for dep in dt_needed(cur):
+                      cands = idx.get(dep)
+                      if not cands:
+                          missing.setdefault(f"{ns}:{dep}", []).append(os.path.basename(cur))
+                          continue
+                      cat, path, sz = cands[0]
+                      next_ns = "vendor" if cat == "vendor" else "system"
+                      if cat != "vendor" and dep not in non_ven:
+                          non_ven[dep] = (cat, path, sz)
+                      q.append((next_ns, path))
+              return non_ven, missing
+
+          old_set, _ = run_closure(ns_aware=False)
+          new_set, new_missing = run_closure(ns_aware=True)
+
+          # Delta = in new_set but NOT in old_set, and not runtime_bionic (already in bootstrap + symlinked)
+          delta = {k: v for k, v in new_set.items() if k not in old_set and v[0] != "runtime_bionic"}
+          delta_sz = sum(v[2] for v in delta.values())
+
+          print(f"Old (vendor-first) non-vendor libs: {len(old_set)}")
+          print(f"New (Treble NS-aware) non-vendor libs: {len(new_set)}")
+          print(f"MISSING SYSTEM-NS DELTA: {len(delta)} files, {delta_sz:,} B ({delta_sz/1048576:.2f} MiB)")
+          print(f"vs {free_mib:.2f} MiB free on /system -> {free_mib - delta_sz/1048576:.2f} MiB remaining free!")
+          assert delta_sz < (free_mib - 3) * 1024 * 1024, f"Delta {delta_sz/1048576:.2f} MiB exceeds free {free_mib:.2f} MiB!"
+
+          print("\n=== DELTA FILES TO INSTALL INTO /system/lib/ ===")
+          for dep, (cat, path, sz) in sorted(delta.items(), key=lambda x: -x[1][2]):
+              dst = os.path.join(stage, "lib", dep)
+              shutil.copyfile(os.path.realpath(path), dst)
+              os.chmod(dst, 0o644)
+              print(f"  {sz:10,} B  [{cat:14s}]  {dep}  ({sha256_file(dst)[:12]})")
+
+          sys_missing = [k for k in sorted(new_missing) if k.startswith("system:")]
+          print(f"\nMissing in SYSTEM namespace ({len(sys_missing)}):")
+          for k in sys_missing:
+              print(f"  {k} (needed by: {', '.join(new_missing[k][:4])})")
+          PY
+
+      - name: Step 4 - Build OrangeFox/TWRP delta patch zip
+        run: |
+          set -euo pipefail
+          STAGE="$(pwd)/work/stage"
+          sudo chown -R "$(id -u):$(id -g)" "${STAGE}"
+
+          cat > "${STAGE}/META-INF/com/google/android/updater-script" <<'EOF'
+          # Dummy updater-script; actual flashing is done by update-binary.
+          EOF
+
+          cat > "${STAGE}/META-INF/com/google/android/update-binary" <<'EOF'
+          #!/sbin/sh
+          # OrangeFox / TWRP patcher: add missing 32-bit system-namespace libs to /system/lib/
+          OUTFD="$2"
+          ZIPFILE="$3"
+
+          ui_print() {
+            echo "ui_print $1" > "/proc/self/fd/${OUTFD}"
+            echo "ui_print" > "/proc/self/fd/${OUTFD}"
+          }
+          abort() {
+            ui_print "ERROR: $1"
+            [ "${UMOUNT_SYS}" -eq 1 ] && [ -n "${MNT_SYS}" ] && umount "${MNT_SYS}" 2>/dev/null || true
+            exit 1
+          }
+
+          UMOUNT_SYS=0
+          UMOUNT_META=0
+          MNT_SYS=""
+          MNT_META=""
+
+          SYS_DEV="/dev/block/bootdevice/by-name/system"
+          META_DEV="/dev/block/mmcblk0p46"
+
+          EXISTING_SYS="$(awk -v d="${SYS_DEV}" '$1==d {print $2; exit}' /proc/mounts)"
+          [ -z "${EXISTING_SYS}" ] && EXISTING_SYS="$(awk '$2=="/system_root" || $2=="/system" {print $2; exit}' /proc/mounts)"
+          if [ -n "${EXISTING_SYS}" ]; then
+            MNT_SYS="${EXISTING_SYS}"
+            mount -o remount,rw "${MNT_SYS}" 2>/dev/null || abort "Failed to remount ${MNT_SYS} rw"
+          else
+            MNT_SYS="/tmp/oos_sys"
+            mkdir -p "${MNT_SYS}"
+            mount -t ext4 -o rw "${SYS_DEV}" "${MNT_SYS}" || abort "Failed to mount ${SYS_DEV}"
+            UMOUNT_SYS=1
+          fi
+
+          if [ -d "${MNT_SYS}/system/lib" ]; then
+            SYS_ROOT="${MNT_SYS}/system"
+          elif [ -d "${MNT_SYS}/lib" ]; then
+            SYS_ROOT="${MNT_SYS}"
+          else
+            abort "Could not find lib/ under ${MNT_SYS}"
+          fi
+
+          FREE_KB_BEFORE="$(df -Pk "${MNT_SYS}" | awk 'NR==2 {print $4}')"
+          ui_print "Free /system BEFORE: $((FREE_KB_BEFORE / 1024)) MiB (${FREE_KB_BEFORE} KiB)"
+
+          TMP_EX="/tmp/oos32_sysns"
+          rm -rf "${TMP_EX}"
+          mkdir -p "${TMP_EX}"
+          unzip -q -o "${ZIPFILE}" "lib/*" -d "${TMP_EX}" || abort "Unzip failed"
+
+          CNT=0
+          for f in "${TMP_EX}"/lib/*.so; do
+            [ -f "${f}" ] || continue
+            bn="$(basename "${f}")"
+            cp -f "${f}" "${SYS_ROOT}/lib/${bn}" || abort "Copy failed: ${bn}"
+            chown 0:0 "${SYS_ROOT}/lib/${bn}" || abort "chown failed: ${bn}"
+            chmod 0644 "${SYS_ROOT}/lib/${bn}" || abort "chmod failed: ${bn}"
+            chcon u:object_r:system_lib_file:s0 "${SYS_ROOT}/lib/${bn}" >/dev/null 2>&1 || \
+              setfattr -n security.selinux -v u:object_r:system_lib_file:s0 "${SYS_ROOT}/lib/${bn}" || abort "chcon failed: ${bn}"
+            CNT=$((CNT + 1))
+          done
+          rm -rf "${TMP_EX}"
+
+          # Ensure 4 bionic symlinks remain intact
+          for lib in libc.so libdl.so libdl_android.so libm.so; do
+            L="${SYS_ROOT}/lib/${lib}"
+            [ -L "${L}" ] || ln -sf "/apex/com.android.runtime/lib/bionic/${lib}" "${L}"
+            chown -h 0:0 "${L}" 2>/dev/null || true
+            chcon -h u:object_r:system_lib_file:s0 "${L}" 2>/dev/null || true
+          done
+
+          if grep -q " /metadata " /proc/mounts; then
+            MNT_META="/metadata"
+            mount -o remount,rw "${MNT_META}" 2>/dev/null || true
+          else
+            MNT_META="/tmp/oos_meta"
+            mkdir -p "${MNT_META}"
+            mount -t ext4 -o rw "${META_DEV}" "${MNT_META}" 2>/dev/null && UMOUNT_META=1 || MNT_META=""
+          fi
+          [ -n "${MNT_META}" ] && rm -f "${MNT_META}/boot_early.txt" "${MNT_META}/boot_diag.txt" "${MNT_META}/boot_logcat.txt"* 2>/dev/null || true
+
+          FREE_KB_AFTER="$(df -Pk "${MNT_SYS}" | awk 'NR==2 {print $4}')"
+          ui_print "Installed ${CNT} missing system-namespace libs!"
+          ui_print "Free /system AFTER: $((FREE_KB_AFTER / 1024)) MiB (${FREE_KB_AFTER} KiB)"
+          sync
+          [ "${UMOUNT_META}" -eq 1 ] && umount "${MNT_META}" 2>/dev/null || true
+          [ "${UMOUNT_SYS}" -eq 1 ] && umount "${MNT_SYS}" 2>/dev/null || true
+          ui_print "Done! Reboot to test."
+          exit 0
+          EOF
+          chmod 0755 "${STAGE}/META-INF/com/google/android/update-binary"
+          sh -n "${STAGE}/META-INF/com/google/android/update-binary"
+
+          ZIP_NAME="OOS16_CPH2621_onclite_32BIT_SYSNS_fix.zip"
+          (cd "${STAGE}" && zip -r -9 "../../out/${ZIP_NAME}" .)
+          (cd out && sha256sum "${ZIP_NAME}" SYSNS_DELTA_REPORT.txt > SHA256SUMS.txt)
+          ls -lh out/
+          cat out/SHA256SUMS.txt
+
+      - name: Step 5 - Upload delta patch zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oos16-32bit-sysns-fix
+          path: |
+            out/OOS16_CPH2621_onclite_32BIT_SYSNS_fix.zip
+            out/SYSNS_DELTA_REPORT.txt
+            out/SHA256SUMS.txt
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Cleanup mounts
+        if: always()
+        run: |
+          for m in work/apex_ext/*/fs work/mnt_sys work/mnt_ven; do
+            mountpoint -q "$m" 2>/dev/null && sudo umount -l "$m" || true
+          done
