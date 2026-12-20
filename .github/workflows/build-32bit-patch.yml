@@ -1,0 +1,747 @@
+name: Build 32-bit Vendor HAL Patch Zip (Closure C)
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'LineageOS 23.2 (Android 16) onclite zip URL'
+        required: false
+        type: string
+        default: 'https://github.com/LineageOS-onc/android/releases/download/2026-09-29/lineage-23.2-20260929-HADADRELEASE-onclite.zip'
+      system_free_mib:
+        description: 'Currently free space on /system (MiB) to verify headroom against'
+        required: false
+        type: string
+        default: '58'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-32bit-patch-onclite
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Closure C 32-bit HAL Patch Zip
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Step 1 - Install tools (aria2, brotli, p7zip, binutils, e2fsprogs, erofs-utils, zip, apksigner, avbtool)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            aria2 \
+            brotli \
+            p7zip-full \
+            unzip \
+            zip \
+            attr \
+            binutils \
+            e2fsprogs \
+            erofs-utils \
+            openssl \
+            curl \
+            python3 \
+            file \
+            apksigner \
+            ca-certificates
+
+          mkdir -p tools
+          if curl -fsSL 'https://android.googlesource.com/platform/external/avb/+/refs/heads/main/avbtool.py?format=TEXT' | base64 -d > tools/avbtool.py; then
+            echo "Fetched avbtool.py from android.googlesource.com"
+          else
+            curl -fsSL 'https://raw.githubusercontent.com/LineageOS/android_external_avb/lineage-22.2/avbtool.py' -o tools/avbtool.py
+            echo "Fetched avbtool.py from LineageOS mirror"
+          fi
+          chmod +x tools/avbtool.py
+          python3 tools/avbtool.py version
+
+      - name: Step 2 - Download & unpack LineageOS 23.2 system.img and vendor.img
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/tmp work/imgs work/mnt_sys work/mnt_ven work/stage out
+          aria2c -x 8 -s 8 --max-tries=5 --retry-wait=3 --file-allocation=none \
+            -d work -o base.zip "${BASE_URL}"
+          ls -lh work/base.zip
+
+          7z x -y work/base.zip -owork/tmp >/dev/null
+          rm -f work/base.zip
+
+          convert_part() {
+            local name="$1"
+            if [ -f "work/tmp/${name}.img" ]; then
+              mv "work/tmp/${name}.img" "work/imgs/${name}.img"
+            elif [ -f "work/tmp/images/${name}.img" ]; then
+              mv "work/tmp/images/${name}.img" "work/imgs/${name}.img"
+            elif [ -f "work/tmp/${name}.new.dat.br" ] && [ -f "work/tmp/${name}.transfer.list" ]; then
+              brotli -d "work/tmp/${name}.new.dat.br" -o "work/tmp/${name}.new.dat"
+              rm -f "work/tmp/${name}.new.dat.br"
+              python3 - "work/tmp/${name}.transfer.list" "work/tmp/${name}.new.dat" "work/imgs/${name}.img" <<'PY'
+          import sys
+          tl_path, dat_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+          BS = 4096
+          def parse_range(raw):
+              nums = [int(x) for x in raw.split(",")]
+              assert nums[0] == len(nums) - 1, f"bad range {raw}"
+              return [(nums[i], nums[i+1]) for i in range(1, nums[0], 2)]
+          cmds, max_blk = [], 0
+          with open(tl_path, "r", encoding="utf-8") as tl:
+              ver = int(tl.readline().strip())
+              total = int(tl.readline().strip())
+              if ver >= 2:
+                  tl.readline(); tl.readline()
+              for line in tl:
+                  parts = line.strip().split(" ")
+                  if parts and parts[0] in ("erase", "new", "zero"):
+                      rng = parse_range(parts[1])
+                      cmds.append((parts[0], rng))
+                      for _, e in rng:
+                          max_blk = max(max_blk, e)
+          max_blk = max(max_blk, total)
+          with open(out_path, "wb") as out, open(dat_path, "rb") as dat:
+              out.truncate(max_blk * BS)
+              for cmd, rng in cmds:
+                  if cmd != "new":
+                      continue
+                  for b, e in rng:
+                      out.seek(b * BS)
+                      rem = (e - b) * BS
+                      while rem > 0:
+                          chunk = dat.read(min(rem, 4 * 1024 * 1024))
+                          if not chunk:
+                              raise EOFError("EOF in new.dat")
+                          out.write(chunk)
+                          rem -= len(chunk)
+          print(f"Converted {out_path} ({max_blk * BS} bytes)")
+          PY
+              rm -f "work/tmp/${name}.new.dat" "work/tmp/${name}.transfer.list"
+            elif [ -f "work/tmp/${name}.new.dat" ] && [ -f "work/tmp/${name}.transfer.list" ]; then
+              python3 - "work/tmp/${name}.transfer.list" "work/tmp/${name}.new.dat" "work/imgs/${name}.img" <<'PY'
+          import sys
+          tl_path, dat_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+          BS = 4096
+          def parse_range(raw):
+              nums = [int(x) for x in raw.split(",")]
+              assert nums[0] == len(nums) - 1, f"bad range {raw}"
+              return [(nums[i], nums[i+1]) for i in range(1, nums[0], 2)]
+          cmds, max_blk = [], 0
+          with open(tl_path, "r", encoding="utf-8") as tl:
+              ver = int(tl.readline().strip())
+              total = int(tl.readline().strip())
+              if ver >= 2:
+                  tl.readline(); tl.readline()
+              for line in tl:
+                  parts = line.strip().split(" ")
+                  if parts and parts[0] in ("erase", "new", "zero"):
+                      rng = parse_range(parts[1])
+                      cmds.append((parts[0], rng))
+                      for _, e in rng:
+                          max_blk = max(max_blk, e)
+          max_blk = max(max_blk, total)
+          with open(out_path, "wb") as out, open(dat_path, "rb") as dat:
+              out.truncate(max_blk * BS)
+              for cmd, rng in cmds:
+                  if cmd != "new":
+                      continue
+                  for b, e in rng:
+                      out.seek(b * BS)
+                      rem = (e - b) * BS
+                      while rem > 0:
+                          chunk = dat.read(min(rem, 4 * 1024 * 1024))
+                          if not chunk:
+                              raise EOFError("EOF in new.dat")
+                          out.write(chunk)
+                          rem -= len(chunk)
+          print(f"Converted {out_path} ({max_blk * BS} bytes)")
+          PY
+              rm -f "work/tmp/${name}.new.dat" "work/tmp/${name}.transfer.list"
+            else
+              echo "ERROR: ${name} not found in base.zip" >&2
+              exit 1
+            fi
+          }
+
+          convert_part system
+          convert_part vendor
+          rm -rf work/tmp/*
+          sudo mount -o loop,ro work/imgs/system.img work/mnt_sys
+          sudo mount -o loop,ro work/imgs/vendor.img work/mnt_ven
+
+      - name: Step 3 - Verify/prepare journal-less EXT4 com.android.runtime.apex & stage Closure C libs
+        env:
+          SYSTEM_FREE_MIB: ${{ inputs.system_free_mib }}
+        run: |
+          set -euo pipefail
+          if [ -d work/mnt_sys/system/apex ]; then
+            SYS_ROOT="$(pwd)/work/mnt_sys/system"
+          else
+            SYS_ROOT="$(pwd)/work/mnt_sys"
+          fi
+          VEN_ROOT="$(pwd)/work/mnt_ven"
+          APEX_EXT="$(pwd)/work/apex_ext"
+          STAGE="$(pwd)/work/stage"
+          mkdir -p "${APEX_EXT}" "${STAGE}/apex" "${STAGE}/lib" "${STAGE}/lib/bootstrap" "${STAGE}/META-INF/com/google/android"
+
+          # Extract runtime & i18n APEX payloads for inspection + lib extraction
+          for tag in com.android.runtime com.android.i18n; do
+            APEX_SRC="${SYS_ROOT}/apex/${tag}.apex"
+            [ -f "${APEX_SRC}" ] || { echo "ERROR: missing ${APEX_SRC}" >&2; exit 1; }
+            mkdir -p "${APEX_EXT}/${tag}/unzip" "${APEX_EXT}/${tag}/fs"
+            unzip -q -o "${APEX_SRC}" apex_payload.img -d "${APEX_EXT}/${tag}/unzip"
+            MAGIC_INFO="$(python3 - "${APEX_EXT}/${tag}/unzip/apex_payload.img" <<'PY'
+          import struct, sys
+          with open(sys.argv[1], "rb") as f:
+              f.seek(1024); erofs = struct.unpack("<I", f.read(4))[0]
+              f.seek(1080); ext4 = struct.unpack("<H", f.read(2))[0]
+          print(f"erofs={hex(erofs)} ext4={hex(ext4)}")
+          PY
+            )"
+            echo "APEX ${tag}: size=$(stat -c%s "${APEX_SRC}") B, payload=$(stat -c%s "${APEX_EXT}/${tag}/unzip/apex_payload.img") B, ${MAGIC_INFO}"
+            if grep -q "erofs=0xe0f5e1e2" <<<"${MAGIC_INFO}"; then
+              echo "  -> EROFS payload!"
+              sudo mount -t erofs -o loop,ro "${APEX_EXT}/${tag}/unzip/apex_payload.img" "${APEX_EXT}/${tag}/fs"
+            elif grep -q "ext4=0xef53" <<<"${MAGIC_INFO}"; then
+              echo "  -> EXT4 payload!"
+              dumpe2fs -h "${APEX_EXT}/${tag}/unzip/apex_payload.img" 2>/dev/null | grep -E "Filesystem features:|Block size:|Block count:|Inode count:|Filesystem state:" || true
+              sudo mount -t ext4 -o loop,ro "${APEX_EXT}/${tag}/unzip/apex_payload.img" "${APEX_EXT}/${tag}/fs"
+            else
+              echo "ERROR: unknown payload fs for ${tag}: ${MAGIC_INFO}" >&2
+              exit 1
+            fi
+          done
+
+          # Check com.android.runtime.apex zip alignment & journal-less EXT4
+          RT_SRC="${SYS_ROOT}/apex/com.android.runtime.apex"
+          RT_PAYLOAD="${APEX_EXT}/com.android.runtime/unzip/apex_payload.img"
+          RT_OUT="${STAGE}/apex/com.android.runtime.apex"
+          RT_NEEDS_REPACK=0
+
+          RT_META="$(python3 - "${RT_SRC}" "${RT_PAYLOAD}" <<'PY'
+          import struct, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              info = z.getinfo("apex_payload.img")
+              with open(sys.argv[1], "rb") as f:
+                  f.seek(info.header_offset)
+                  sig, ver, flag, ct, mt, md, crc, csz, usz, fnlen, exlen = struct.unpack("<IHHHHHIIIHH", f.read(30))
+                  data_off = info.header_offset + 30 + fnlen + exlen
+              print(f"ZIP_CT={ct} DATA_OFF={data_off} ALIGN_4K={data_off % 4096 == 0} SIZE={info.file_size}")
+          with open(sys.argv[2], "rb") as f:
+              f.seek(1024); erofs = struct.unpack("<I", f.read(4))[0]
+              f.seek(1080); ext4 = struct.unpack("<H", f.read(2))[0]
+              f.seek(1024 + 92); compat = struct.unpack("<I", f.read(4))[0]
+              f.seek(1024 + 96); incompat = struct.unpack("<I", f.read(4))[0]
+          has_journal = bool(compat & 0x4)
+          print(f"IS_EROFS={erofs == 0xe0f5e1e2} IS_EXT4={ext4 == 0xef53} HAS_JOURNAL={has_journal} COMPAT={hex(compat)} INCOMPAT={hex(incompat)}")
+          PY
+          )"
+          echo "=== com.android.runtime.apex check ==="
+          echo "${RT_META}"
+
+          # Also confirm 32-bit linker & 64-bit linker64 both exist inside runtime.apex
+          ls -la "${APEX_EXT}/com.android.runtime/fs/bin/"
+          ls -la "${APEX_EXT}/com.android.runtime/fs/lib/bionic/"
+          ls -la "${APEX_EXT}/com.android.runtime/fs/lib64/bionic/"
+
+          if grep -q "IS_EXT4=True" <<<"${RT_META}" && grep -q "HAS_JOURNAL=False" <<<"${RT_META}" && grep -q "ZIP_CT=0" <<<"${RT_META}" && grep -q "ALIGN_4K=True" <<<"${RT_META}"; then
+            echo "com.android.runtime.apex is ALREADY journal-less EXT4, stored (ct=0), 4K-aligned! Copying original signed APEX untouched."
+            cp -f "${RT_SRC}" "${RT_OUT}"
+          else
+            echo "Repacking com.android.runtime.apex as journal-less EXT4 (4K-aligned, stored, AVB+apksigner signed)..."
+            RT_NEEDS_REPACK=1
+            WORKDIR_RT="${APEX_EXT}/rt_repack"
+            mkdir -p "${WORKDIR_RT}/unzip" "${WORKDIR_RT}/tree"
+            unzip -q -o "${RT_SRC}" -d "${WORKDIR_RT}/unzip"
+            sudo cp -a "${APEX_EXT}/com.android.runtime/fs/." "${WORKDIR_RT}/tree/"
+            # Save rootdir metadata
+            USED_KB="$(sudo du -sk "${WORKDIR_RT}/tree" | awk '{print $1}')"
+            IMG_MB="$(( (USED_KB + 4096) / 1024 ))"
+            NEW_PAYLOAD="${WORKDIR_RT}/new_payload.img"
+            truncate -s "${IMG_MB}M" "${NEW_PAYLOAD}"
+            sudo mke2fs -t ext4 -O ^has_journal -m 0 -b 4096 -L apex -d "${WORKDIR_RT}/tree" "${NEW_PAYLOAD}"
+            sudo e2fsck -fy "${NEW_PAYLOAD}" || [ $? -le 2 ]
+            sudo resize2fs -M "${NEW_PAYLOAD}"
+            sudo e2fsck -fy "${NEW_PAYLOAD}" || [ $? -le 2 ]
+            # Re-pad slightly for AVB hashtree footer
+            CUR_SZ="$(stat -c%s "${NEW_PAYLOAD}")"
+            PART_SZ="$(( ((CUR_SZ + 262144 + 4095) / 4096) * 4096 ))"
+            # Generate ephemeral signing keys
+            openssl genrsa -out "${WORKDIR_RT}/avb.pem" 4096 2>/dev/null
+            python3 tools/avbtool.py extract_public_key --key "${WORKDIR_RT}/avb.pem" --output "${WORKDIR_RT}/unzip/apex_pubkey"
+            python3 tools/avbtool.py add_hashtree_footer \
+              --image "${NEW_PAYLOAD}" \
+              --partition_size "${PART_SZ}" \
+              --partition_name com.android.runtime \
+              --hash_algorithm sha256 \
+              --algorithm SHA256_RSA4096 \
+              --key "${WORKDIR_RT}/avb.pem" \
+              --do_not_generate_fec \
+              --salt 00000000000000000000000000000000
+            cp -f "${NEW_PAYLOAD}" "${WORKDIR_RT}/unzip/apex_payload.img"
+            rm -rf "${WORKDIR_RT}/unzip/META-INF"
+            # Pack uncompressed zip with 4K alignment for apex_payload.img
+            python3 - "${WORKDIR_RT}/unzip" "${WORKDIR_RT}/unsigned.apex" <<'PY'
+          import os, sys, zipfile, struct
+          src_dir, out_zip = sys.argv[1], sys.argv[2]
+          files = []
+          for r, _, fs in os.walk(src_dir):
+              for fn in sorted(fs):
+                  full = os.path.join(r, fn)
+                  rel = os.path.relpath(full, src_dir)
+                  files.append((rel, full))
+          files.sort(key=lambda x: (0 if x[0] == "apex_payload.img" else 1, x[0]))
+          with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_STORED) as z:
+              for rel, full in files:
+                  zi = zipfile.ZipInfo(rel, date_time=(2009, 1, 1, 0, 0, 0))
+                  zi.compress_type = zipfile.ZIP_STORED
+                  zi.external_attr = 0o644 << 16
+                  if rel == "apex_payload.img":
+                      cur = z.fp.tell()
+                      base = cur + 30 + len(rel.encode("utf-8"))
+                      pad = (4096 - (base % 4096)) % 4096
+                      zi.extra = b"\x00" * pad
+                  with open(full, "rb") as f:
+                      z.writestr(zi, f.read())
+          PY
+            openssl req -x509 -newkey rsa:2048 -keyout "${WORKDIR_RT}/apk.pem" -out "${WORKDIR_RT}/apk.crt" \
+              -days 3650 -nodes -subj "/CN=onclite-oos16" 2>/dev/null
+            openssl pkcs12 -export -in "${WORKDIR_RT}/apk.crt" -inkey "${WORKDIR_RT}/apk.pem" \
+              -out "${WORKDIR_RT}/apk.p12" -name onclite -passout pass:android
+            apksigner sign --ks "${WORKDIR_RT}/apk.p12" --ks-type PKCS12 --ks-pass pass:android \
+              --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled false \
+              --out "${RT_OUT}" "${WORKDIR_RT}/unsigned.apex"
+          fi
+
+          # Final double-check that RT_OUT payload is journal-less EXT4 & 4K-aligned
+          python3 - "${RT_OUT}" <<'PY'
+          import struct, sys, zipfile
+          p = sys.argv[1]
+          with zipfile.ZipFile(p) as z:
+              info = z.getinfo("apex_payload.img")
+              with open(p, "rb") as f:
+                  f.seek(info.header_offset)
+                  _, _, _, ct, _, _, _, _, _, fnlen, exlen = struct.unpack("<IHHHHHIIIHH", f.read(30))
+                  data_off = info.header_offset + 30 + fnlen + exlen
+                  f.seek(data_off + 1080); ext4 = struct.unpack("<H", f.read(2))[0]
+                  f.seek(data_off + 1024 + 92); compat = struct.unpack("<I", f.read(4))[0]
+              print(f"FINAL runtime.apex: ct={ct} data_off={data_off} align4k={data_off%4096==0} ext4={hex(ext4)} has_journal={bool(compat & 0x4)}")
+              assert ct == 0 and data_off % 4096 == 0 and ext4 == 0xef53 and not (compat & 0x4)
+          PY
+
+          # Compute Closure C and copy exact files into STAGE/lib and STAGE/lib/bootstrap
+          sudo python3 - "${SYS_ROOT}" "${VEN_ROOT}" "${APEX_EXT}" "${STAGE}" "${SYSTEM_FREE_MIB}" "${RT_NEEDS_REPACK}" <<'PY' | tee out/32BIT_PATCH_REPORT.txt
+          import os, sys, struct, subprocess, shutil, hashlib
+          from collections import deque
+
+          sys_root, ven_root, apex_ext, stage, free_mib_s, rt_repack = sys.argv[1:7]
+          free_mib = float(free_mib_s)
+
+          def elf_info(path):
+              try:
+                  with open(path, "rb") as f:
+                      hdr = f.read(20)
+                  if len(hdr) < 20 or hdr[:4] != b"\x7fELF":
+                      return None
+                  return (hdr[4], struct.unpack_from("<H", hdr, 18)[0])
+              except Exception:
+                  return None
+
+          def dt_needed(path):
+              try:
+                  out = subprocess.check_output(["readelf", "-dW", path], text=True, stderr=subprocess.DEVNULL)
+              except Exception:
+                  return []
+              deps = []
+              for ln in out.splitlines():
+                  if "(NEEDED)" in ln and "[" in ln and "]" in ln:
+                      deps.append(ln.split("[", 1)[1].split("]", 1)[0])
+              return deps
+
+          def sha256_file(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          # Index 32-bit libs matching audit-32bit-hals.yml
+          lib_sources = [
+              ("vendor", os.path.join(ven_root, "lib")),
+              ("vendor", os.path.join(ven_root, "lib/hw")),
+              ("vendor", os.path.join(ven_root, "lib/egl")),
+              ("vendor", os.path.join(ven_root, "lib/soundfx")),
+              ("vendor", os.path.join(ven_root, "lib/vndk-sp")),
+              ("runtime_bionic", os.path.join(apex_ext, "com.android.runtime/fs/lib/bionic")),
+              ("runtime_lib", os.path.join(apex_ext, "com.android.runtime/fs/lib")),
+              ("system_lib", os.path.join(sys_root, "lib")),
+              ("system_lib_bootstrap", os.path.join(sys_root, "lib/bootstrap")),
+              ("system_ext_lib", os.path.join(sys_root, "system_ext/lib")),
+              ("product_lib", os.path.join(sys_root, "product/lib")),
+              ("apex:com.android.i18n", os.path.join(apex_ext, "com.android.i18n/fs/lib")),
+          ]
+          lib_index = {}
+          for cat, d in lib_sources:
+              if not os.path.isdir(d):
+                  continue
+              for fn in sorted(os.listdir(d)):
+                  if not fn.endswith(".so"):
+                      continue
+                  p = os.path.join(d, fn)
+                  if not os.path.exists(p):
+                      continue
+                  info = elf_info(p)
+                  if info and info[0] == 1:
+                      lib_index.setdefault(fn, []).append((cat, p, os.path.getsize(p)))
+
+          # Seed ALL ELF32 executables & .so under /vendor (Closure C)
+          seeds = []
+          for sub in ("bin", "bin/hw"):
+              d = os.path.join(ven_root, sub)
+              if not os.path.isdir(d):
+                  continue
+              for fn in sorted(os.listdir(d)):
+                  p = os.path.join(d, fn)
+                  if os.path.isfile(p) and not os.path.islink(p):
+                      info = elf_info(p)
+                      if info and info[0] == 1:
+                          seeds.append(p)
+          for r, _, fs in os.walk(os.path.join(ven_root, "lib")):
+              for fn in fs:
+                  p = os.path.join(r, fn)
+                  if os.path.isfile(p) and not os.path.islink(p):
+                      info = elf_info(p)
+                      if info and info[0] == 1:
+                          seeds.append(p)
+
+          q = deque(seeds)
+          visited = set()
+          resolved = {}
+          missing = {}
+          while q:
+              cur = q.popleft()
+              if cur in visited:
+                  continue
+              visited.add(cur)
+              for dep in dt_needed(cur):
+                  if dep in resolved:
+                      continue
+                  cands = lib_index.get(dep)
+                  if not cands:
+                      missing.setdefault(dep, []).append(os.path.basename(cur))
+                      continue
+                  cat, path, sz = cands[0]
+                  resolved[dep] = (cat, path, sz)
+                  q.append(path)
+
+          # Copy files into stage
+          counts = {"bootstrap": 0, "system_lib": 0, "i18n": 0}
+          sizes = {"bootstrap": 0, "system_lib": 0, "i18n": 0}
+          manifest_lines = []
+
+          for dep, (cat, path, sz) in sorted(resolved.items()):
+              if cat == "vendor":
+                  continue
+              if cat == "runtime_bionic":
+                  dst = os.path.join(stage, "lib/bootstrap", dep)
+                  bucket = "bootstrap"
+              elif cat == "system_lib":
+                  dst = os.path.join(stage, "lib", dep)
+                  bucket = "system_lib"
+              elif cat == "apex:com.android.i18n":
+                  dst = os.path.join(stage, "lib", dep)
+                  bucket = "i18n"
+              else:
+                  dst = os.path.join(stage, "lib", dep)
+                  bucket = "system_lib"
+              shutil.copyfile(os.path.realpath(path), dst)
+              os.chmod(dst, 0o644)
+              rsz = os.path.getsize(dst)
+              counts[bucket] += 1
+              sizes[bucket] += rsz
+              manifest_lines.append(f"{bucket:12s} {rsz:10,} B  {dep}  ({sha256_file(dst)[:12]})")
+
+          # Also ensure all 4 bootstrap libs exist even if not matched above
+          assert counts["bootstrap"] == 4, f"expected 4 bootstrap libs, got {counts['bootstrap']}"
+          assert counts["i18n"] == 3, f"expected 3 i18n libs, got {counts['i18n']}"
+          print("=== CLOSURE C PATCH STAGED ===")
+          print(f"com.android.runtime.apex: {os.path.getsize(os.path.join(stage, 'apex/com.android.runtime.apex')):,} B (repacked={rt_repack}, sha256={sha256_file(os.path.join(stage, 'apex/com.android.runtime.apex'))})")
+          print(f"bootstrap libs          : {counts['bootstrap']} files, {sizes['bootstrap']:,} B ({sizes['bootstrap']/1048576:.2f} MiB)")
+          print(f"i18n libs -> /system/lib: {counts['i18n']} files, {sizes['i18n']:,} B ({sizes['i18n']/1048576:.2f} MiB)")
+          print(f"system_lib ->/system/lib: {counts['system_lib']} files, {sizes['system_lib']:,} B ({sizes['system_lib']/1048576:.2f} MiB)")
+          print(f"com.android.virt.apex   : UNTOUCHED (kept as-is on device)")
+
+          rt_sz = os.path.getsize(os.path.join(stage, "apex/com.android.runtime.apex"))
+          old_rt_sz = int(8.43 * 1024 * 1024)
+          net_delta = (rt_sz - old_rt_sz) + sizes["bootstrap"] + sizes["i18n"] + sizes["system_lib"]
+          print(f"Estimated net /system delta (vs old 8.43 MiB runtime.apex): {net_delta:,} B ({net_delta/1048576:.2f} MiB)")
+          print(f"vs {free_mib:.2f} MiB free on /system -> {free_mib - net_delta/1048576:.2f} MiB remaining free!")
+          assert net_delta < (free_mib - 5) * 1024 * 1024, "Delta too close to free space!"
+          print(f"Missing vendor proprietary refs (expected): {len(missing)}")
+          print("\n=== STAGED FILE LIST ===")
+          for ln in manifest_lines:
+              print(" ", ln)
+          PY
+
+      - name: Step 4 - Build OrangeFox/TWRP flashable zip with backup restoration
+        run: |
+          set -euo pipefail
+          STAGE="$(pwd)/work/stage"
+          sudo chown -R "$(id -u):$(id -g)" "${STAGE}"
+
+          cat > "${STAGE}/META-INF/com/google/android/updater-script" <<'EOF'
+          # Dummy updater-script; actual flashing is done by update-binary.
+          EOF
+
+          cat > "${STAGE}/META-INF/com/google/android/update-binary" <<'EOF'
+          #!/sbin/sh
+          # OrangeFox / TWRP patcher: install Closure C 32-bit HAL support (runtime.apex + linker + libs)
+          # and restore /metadata/init.qcom.rc.bak, /metadata/manifest.xml.bak, and /data/media/0/oos16_dbg/audioserver
+          OUTFD="$2"
+          ZIPFILE="$3"
+
+          ui_print() {
+            echo "ui_print $1" > "/proc/self/fd/${OUTFD}"
+            echo "ui_print" > "/proc/self/fd/${OUTFD}"
+          }
+
+          abort() {
+            ui_print "ERROR: $1"
+            cleanup
+            exit 1
+          }
+
+          MNT_SYS=""
+          MNT_VEN=""
+          MNT_META=""
+          MNT_DATA=""
+          UMOUNT_SYS=0
+          UMOUNT_VEN=0
+          UMOUNT_META=0
+          UMOUNT_DATA=0
+
+          cleanup() {
+            sync 2>/dev/null || true
+            [ "${UMOUNT_SYS}" -eq 1 ] && [ -n "${MNT_SYS}" ] && umount "${MNT_SYS}" 2>/dev/null || true
+            [ "${UMOUNT_VEN}" -eq 1 ] && [ -n "${MNT_VEN}" ] && umount "${MNT_VEN}" 2>/dev/null || true
+            [ "${UMOUNT_META}" -eq 1 ] && [ -n "${MNT_META}" ] && umount "${MNT_META}" 2>/dev/null || true
+            [ "${UMOUNT_DATA}" -eq 1 ] && [ -n "${MNT_DATA}" ] && umount "${MNT_DATA}" 2>/dev/null || true
+          }
+
+          set_ctx() {
+            f="$1"
+            own="$2"
+            mode="$3"
+            ctx="$4"
+            chown "${own}" "${f}" || abort "chown ${own} failed on ${f}"
+            chmod "${mode}" "${f}" || abort "chmod ${mode} failed on ${f}"
+            if ! chcon "${ctx}" "${f}" >/dev/null 2>&1; then
+              if command -v setfattr >/dev/null 2>&1; then
+                setfattr -n security.selinux -v "${ctx}" "${f}" || abort "setfattr ${ctx} failed on ${f}"
+              else
+                abort "chcon/setfattr failed on ${f}"
+              fi
+            fi
+          }
+
+          set_link_ctx() {
+            l="$1"
+            ctx="$2"
+            chown -h 0:0 "${l}" 2>/dev/null || true
+            chcon -h "${ctx}" "${l}" >/dev/null 2>&1 || chcon -h u:object_r:system_file:s0 "${l}" >/dev/null 2>&1 || true
+          }
+
+          ui_print "========================================="
+          ui_print " OOS16 onclite 32-bit HAL Patch (Closure C)"
+          ui_print "========================================="
+
+          SYS_DEV="/dev/block/bootdevice/by-name/system"
+          VEN_DEV="/dev/block/bootdevice/by-name/vendor"
+          META_DEV="/dev/block/mmcblk0p46"
+
+          # Mount /system rw
+          EXISTING_SYS="$(awk -v d="${SYS_DEV}" '$1==d {print $2; exit}' /proc/mounts)"
+          if [ -z "${EXISTING_SYS}" ]; then
+            EXISTING_SYS="$(awk '$2=="/system_root" || $2=="/system" {print $2; exit}' /proc/mounts)"
+          fi
+          if [ -n "${EXISTING_SYS}" ]; then
+            MNT_SYS="${EXISTING_SYS}"
+            mount -o remount,rw "${MNT_SYS}" 2>/dev/null || abort "Failed to remount ${MNT_SYS} rw"
+          else
+            MNT_SYS="/tmp/oos_sys"
+            mkdir -p "${MNT_SYS}"
+            mount -t ext4 -o rw "${SYS_DEV}" "${MNT_SYS}" || abort "Failed to mount ${SYS_DEV}"
+            UMOUNT_SYS=1
+          fi
+
+          if [ -d "${MNT_SYS}/system/apex" ]; then
+            SYS_ROOT="${MNT_SYS}/system"
+          elif [ -d "${MNT_SYS}/apex" ]; then
+            SYS_ROOT="${MNT_SYS}"
+          else
+            abort "Could not locate apex/ under ${MNT_SYS}"
+          fi
+          ui_print "SYS_ROOT=${SYS_ROOT}"
+
+          # Mount /vendor rw (for backup restoration)
+          EXISTING_VEN="$(awk -v d="${VEN_DEV}" '$1==d {print $2; exit}' /proc/mounts)"
+          [ -z "${EXISTING_VEN}" ] && EXISTING_VEN="$(awk '$2=="/vendor" {print $2; exit}' /proc/mounts)"
+          if [ -n "${EXISTING_VEN}" ]; then
+            MNT_VEN="${EXISTING_VEN}"
+            mount -o remount,rw "${MNT_VEN}" 2>/dev/null || ui_print "WARN: remount ${MNT_VEN} rw failed"
+          else
+            MNT_VEN="/tmp/oos_ven"
+            mkdir -p "${MNT_VEN}"
+            mount -t ext4 -o rw "${VEN_DEV}" "${MNT_VEN}" 2>/dev/null && UMOUNT_VEN=1 || MNT_VEN=""
+          fi
+
+          # Mount /metadata rw (read backups + clear old boot logs)
+          if grep -q " /metadata " /proc/mounts; then
+            MNT_META="/metadata"
+            mount -o remount,rw "${MNT_META}" 2>/dev/null || true
+          else
+            MNT_META="/tmp/oos_meta"
+            mkdir -p "${MNT_META}"
+            mount -t ext4 -o rw "${META_DEV}" "${MNT_META}" 2>/dev/null && UMOUNT_META=1 || MNT_META=""
+          fi
+
+          # Mount /data ro if not mounted
+          if grep -q " /data " /proc/mounts; then
+            MNT_DATA="/data"
+          else
+            MNT_DATA="/data"
+            mount /data 2>/dev/null && UMOUNT_DATA=1 || true
+          fi
+
+          FREE_KB_BEFORE="$(df -Pk "${MNT_SYS}" | awk 'NR==2 {print $4}')"
+          ui_print "Free /system BEFORE: $((FREE_KB_BEFORE / 1024)) MiB (${FREE_KB_BEFORE} KiB)"
+          [ "${FREE_KB_BEFORE}" -gt 26624 ] || abort "Need >26 MiB free on /system, have $((FREE_KB_BEFORE / 1024)) MiB"
+
+          # 1. Replace com.android.runtime.apex (32+64-bit journal-less EXT4)
+          ui_print "Installing 32+64-bit com.android.runtime.apex..."
+          RT_DST="${SYS_ROOT}/apex/com.android.runtime.apex"
+          [ -f "${RT_DST}" ] || abort "Missing existing ${RT_DST}"
+          unzip -p "${ZIPFILE}" "apex/com.android.runtime.apex" > "${RT_DST}.new" || abort "Unzip runtime.apex failed"
+          RT_SZ="$(wc -c < "${RT_DST}.new")"
+          [ "${RT_SZ}" -gt 8000000 ] || { rm -f "${RT_DST}.new"; abort "runtime.apex too small: ${RT_SZ}"; }
+          set_ctx "${RT_DST}.new" 0:0 0644 u:object_r:system_file:s0
+          mv -f "${RT_DST}.new" "${RT_DST}" || abort "mv runtime.apex failed"
+          ui_print "OK: com.android.runtime.apex (${RT_SZ} B)"
+
+          # 2. Extract 32-bit libs into /system/lib and /system/lib/bootstrap
+          ui_print "Installing Closure C 32-bit libs -> ${SYS_ROOT}/lib ..."
+          mkdir -p "${SYS_ROOT}/lib/bootstrap"
+          set_ctx "${SYS_ROOT}/lib" 0:0 0755 u:object_r:system_lib_file:s0
+          set_ctx "${SYS_ROOT}/lib/bootstrap" 0:0 0755 u:object_r:system_lib_file:s0
+
+          TMP_EX="/tmp/oos32_libs"
+          rm -rf "${TMP_EX}"
+          mkdir -p "${TMP_EX}"
+          unzip -q -o "${ZIPFILE}" "lib/*" -d "${TMP_EX}" || abort "Unzip lib/* failed"
+
+          CNT_LIB=0
+          for f in "${TMP_EX}"/lib/*.so; do
+            [ -f "${f}" ] || continue
+            bn="$(basename "${f}")"
+            cp -f "${f}" "${SYS_ROOT}/lib/${bn}" || abort "Copy failed: ${bn}"
+            set_ctx "${SYS_ROOT}/lib/${bn}" 0:0 0644 u:object_r:system_lib_file:s0
+            CNT_LIB=$((CNT_LIB + 1))
+          done
+
+          CNT_BOOT=0
+          for f in "${TMP_EX}"/lib/bootstrap/*.so; do
+            [ -f "${f}" ] || continue
+            bn="$(basename "${f}")"
+            cp -f "${f}" "${SYS_ROOT}/lib/bootstrap/${bn}" || abort "Copy failed: bootstrap/${bn}"
+            set_ctx "${SYS_ROOT}/lib/bootstrap/${bn}" 0:0 0644 u:object_r:system_lib_file:s0
+            CNT_BOOT=$((CNT_BOOT + 1))
+          done
+          rm -rf "${TMP_EX}"
+          ui_print "OK: installed ${CNT_LIB} libs in /system/lib, ${CNT_BOOT} in /system/lib/bootstrap"
+
+          # 3. Create /system/bin/linker & /system/bin/linker_asan symlinks
+          ui_print "Creating /system/bin/linker symlinks..."
+          rm -f "${SYS_ROOT}/bin/linker" "${SYS_ROOT}/bin/linker_asan"
+          ln -s /apex/com.android.runtime/bin/linker "${SYS_ROOT}/bin/linker" || abort "ln linker failed"
+          ln -s /apex/com.android.runtime/bin/linker "${SYS_ROOT}/bin/linker_asan" || abort "ln linker_asan failed"
+          set_link_ctx "${SYS_ROOT}/bin/linker" u:object_r:system_file:s0
+          set_link_ctx "${SYS_ROOT}/bin/linker_asan" u:object_r:system_file:s0
+          ui_print "OK: linker -> /apex/com.android.runtime/bin/linker"
+
+          # 4. Restore the 3 clean backups
+          ui_print "Restoring clean backups..."
+          if [ -n "${MNT_META}" ] && [ -n "${MNT_VEN}" ] && [ -f "${MNT_META}/init.qcom.rc.bak" ] && [ -f "${MNT_VEN}/etc/init/hw/init.qcom.rc" ]; then
+            cat "${MNT_META}/init.qcom.rc.bak" > "${MNT_VEN}/etc/init/hw/init.qcom.rc" || abort "restore init.qcom.rc failed"
+            set_ctx "${MNT_VEN}/etc/init/hw/init.qcom.rc" 0:0 0644 u:object_r:vendor_configs_file:s0
+            ui_print "OK: restored /vendor/etc/init/hw/init.qcom.rc"
+          else
+            ui_print "WARN: init.qcom.rc.bak not restored (meta=${MNT_META} ven=${MNT_VEN})"
+          fi
+
+          if [ -n "${MNT_META}" ] && [ -n "${MNT_VEN}" ] && [ -f "${MNT_META}/manifest.xml.bak" ] && [ -f "${MNT_VEN}/etc/vintf/manifest.xml" ]; then
+            cat "${MNT_META}/manifest.xml.bak" > "${MNT_VEN}/etc/vintf/manifest.xml" || abort "restore manifest.xml failed"
+            set_ctx "${MNT_VEN}/etc/vintf/manifest.xml" 0:0 0644 u:object_r:vendor_configs_file:s0
+            ui_print "OK: restored /vendor/etc/vintf/manifest.xml"
+          else
+            ui_print "WARN: manifest.xml.bak not restored (meta=${MNT_META} ven=${MNT_VEN})"
+          fi
+
+          AS_BAK="${MNT_DATA}/media/0/oos16_dbg/audioserver"
+          if [ -f "${AS_BAK}" ]; then
+            cp -f "${AS_BAK}" "${SYS_ROOT}/bin/audioserver.bak_restore" || abort "copy audioserver backup failed"
+            set_ctx "${SYS_ROOT}/bin/audioserver.bak_restore" 0:0 0755 u:object_r:audioserver_exec:s0
+            mv -f "${SYS_ROOT}/bin/audioserver.bak_restore" "${SYS_ROOT}/bin/audioserver" || abort "mv audioserver failed"
+            ui_print "OK: restored /system/bin/audioserver"
+          else
+            ui_print "WARN: missing ${AS_BAK} - restore manually!"
+          fi
+
+          # Clear old diagnostic logs so next boot captures cleanly
+          if [ -n "${MNT_META}" ] && [ -w "${MNT_META}" ]; then
+            rm -f "${MNT_META}/boot_early.txt" "${MNT_META}/boot_diag.txt" "${MNT_META}/boot_logcat.txt"* 2>/dev/null || true
+          fi
+
+          FREE_KB_AFTER="$(df -Pk "${MNT_SYS}" | awk 'NR==2 {print $4}')"
+          ui_print "Free /system AFTER: $((FREE_KB_AFTER / 1024)) MiB (${FREE_KB_AFTER} KiB)"
+          ui_print "com.android.virt.apex: UNTOUCHED"
+          ui_print "========================================="
+          ui_print " Done! Reboot to test 32-bit HALs."
+          ui_print "========================================="
+
+          cleanup
+          exit 0
+          EOF
+          chmod 0755 "${STAGE}/META-INF/com/google/android/update-binary"
+          sh -n "${STAGE}/META-INF/com/google/android/update-binary"
+
+          ZIP_NAME="OOS16_CPH2621_onclite_32BIT_HAL_patch.zip"
+          (cd "${STAGE}" && zip -r -9 "../../out/${ZIP_NAME}" .)
+          (cd out && sha256sum "${ZIP_NAME}" 32BIT_PATCH_REPORT.txt > SHA256SUMS.txt)
+          ls -lh out/
+          cat out/SHA256SUMS.txt
+
+      - name: Step 5 - Upload 32-bit HAL patch zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oos16-32bit-hal-patch
+          path: |
+            out/OOS16_CPH2621_onclite_32BIT_HAL_patch.zip
+            out/32BIT_PATCH_REPORT.txt
+            out/SHA256SUMS.txt
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Cleanup mounts
+        if: always()
+        run: |
+          for m in work/apex_ext/*/fs work/mnt_sys work/mnt_ven; do
+            if mountpoint -q "$m" 2>/dev/null; then
+              sudo umount -l "$m" || true
+            fi
+          done
