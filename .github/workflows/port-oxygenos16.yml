@@ -80,6 +80,8 @@ jobs:
             brotli \
             p7zip-full \
             unzip \
+            zip \
+            cpio \
             jq \
             curl \
             python3 \
@@ -121,11 +123,27 @@ jobs:
             rm -rf /tmp/pdg
           fi
 
+          # Install magiskboot (x86_64) from official topjohnwu/Magisk release APK
+          if ! command -v magiskboot >/dev/null 2>&1; then
+            MAGISK_URL="$(curl -fsSL 'https://api.github.com/repos/topjohnwu/Magisk/releases/latest' \
+              | jq -r '.assets[]?.browser_download_url | select(test("Magisk-v.*\\.apk$"))' | head -n 1)"
+            if [[ -z "${MAGISK_URL}" ]]; then
+              echo "ERROR: Could not resolve Magisk APK URL for magiskboot." >&2
+              exit 1
+            fi
+            mkdir -p /tmp/mboot
+            curl -fsSL "${MAGISK_URL}" -o /tmp/mboot/Magisk.apk
+            unzip -p /tmp/mboot/Magisk.apk lib/x86_64/libmagiskboot.so > /tmp/mboot/magiskboot
+            sudo install -m 0755 /tmp/mboot/magiskboot /usr/local/bin/magiskboot
+            rm -rf /tmp/mboot
+          fi
+
           echo "=== Installed tool versions ==="
           aria2c --version | head -n 1
           rclone version | head -n 1
           payload-dumper-go -v || true
-          command -v mkfs.erofs fsck.erofs mkfs.ext4 simg2img brotli lpunpack lpmake || true
+          magiskboot --help 2>&1 | head -n 1 || true
+          command -v mkfs.erofs fsck.erofs mkfs.ext4 simg2img brotli lpunpack lpmake zip magiskboot || true
 
       - name: Step 3 - Download donor from Blomp & base ROM, then unpack
         env:
@@ -184,11 +202,13 @@ jobs:
           rm -rf dl
           df -h
 
-      - name: Step 4 - Debloat donor and apply CPH2621 -> onclite patches
+      - name: Step 4 - Debloat, patch, merge A-only system, and patch boot.img cmdline
         run: |
           set -euo pipefail
           bash scripts/03_debloat.sh work configs/debloat_lists/safe_strip.txt
           bash scripts/04_patch.sh work configs/build_prop_overrides.prop patches overlays
+          bash scripts/04b_merge_system.sh work
+          bash scripts/04c_patch_boot.sh work
           df -h
 
       - name: Step 5 - Repack output archive

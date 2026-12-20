@@ -37,12 +37,14 @@ DONOR_PARTS=(
 )
 
 # Only keep hardware/kernel partitions from the onclite LineageOS 23.2 base
+# (system is briefly inspected for layout verification and immediately deleted)
 BASE_PARTS=(
   vendor
   odm
   boot
   dtbo
   vbmeta
+  system
 )
 
 detect_fs_type() {
@@ -318,6 +320,47 @@ df -h /
 
 # 2. Extract base zip -> keep raw hardware/kernel images intact (vendor, odm, boot, dtbo, vbmeta)
 extract_zip_to_images "${BASE_ZIP}" "${BASE_IMG_DIR}" "base" "${BASE_PARTS[@]}"
+echo "=== Base partition images extracted ==="
+ls -lh "${BASE_IMG_DIR}"
+
+# 2b. Inspect base LineageOS 23.2 system layout & vendor fstab, then immediately delete base system.img
+BASE_INSPECT="${WORK_DIR}/base_inspect_report.txt"
+: > "${BASE_INSPECT}"
+log_base() { echo "$*" | tee -a "${BASE_INSPECT}"; }
+
+if [[ -f "${BASE_IMG_DIR}/system.img" ]]; then
+  base_sys_fs="$(detect_fs_type "${BASE_IMG_DIR}/system.img")"
+  log_base "=== Base LineageOS 23.2 system.img layout (fs=${base_sys_fs}) ==="
+  if [[ "${base_sys_fs}" == "ext4" ]]; then
+    debugfs -R "ls -l /" "${BASE_IMG_DIR}/system.img" 2>/dev/null | head -n 45 | tee -a "${BASE_INSPECT}" || true
+    log_base "--- Base /system contents ---"
+    debugfs -R "ls -l /system" "${BASE_IMG_DIR}/system.img" 2>/dev/null | head -n 45 | tee -a "${BASE_INSPECT}" || true
+  elif [[ "${base_sys_fs}" == "erofs" ]]; then
+    log_base "(erofs base system detected)"
+  fi
+  rm -f "${BASE_IMG_DIR}/system.img"
+  log_base "Deleted base system.img immediately after layout inspection."
+fi
+
+if [[ -f "${BASE_IMG_DIR}/vendor.img" ]]; then
+  base_ven_fs="$(detect_fs_type "${BASE_IMG_DIR}/vendor.img")"
+  log_base "=== Base LineageOS 23.2 vendor.img (fs=${base_ven_fs}) fstab inspection ==="
+  if [[ "${base_ven_fs}" == "ext4" ]]; then
+    ven_mnt="$(mktemp -d)"
+    if sudo mount -o loop,ro "${BASE_IMG_DIR}/vendor.img" "${ven_mnt}" 2>/dev/null; then
+      for fstab in "${ven_mnt}"/etc/fstab*; do
+        [[ -f "${fstab}" ]] || continue
+        log_base "--- vendor/etc/$(basename "${fstab}") ---"
+        cat "${fstab}" | tee -a "${BASE_INSPECT}"
+      done
+      sudo umount "${ven_mnt}"
+    else
+      debugfs -R "ls -l /etc" "${BASE_IMG_DIR}/vendor.img" 2>/dev/null | grep -i fstab | tee -a "${BASE_INSPECT}" || true
+    fi
+    rmdir "${ven_mnt}" 2>/dev/null || true
+  fi
+fi
+
 echo "=== Base partition images retained ==="
 ls -lh "${BASE_IMG_DIR}"
 

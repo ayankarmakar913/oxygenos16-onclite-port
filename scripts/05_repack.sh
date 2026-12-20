@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 05_repack.sh — Repack debloated/patched donor partitions with strong EROFS compression
-# (or ext4) alongside untouched LineageOS 23.2 onclite base images, print a full size
-# breakdown vs. the 3,584 MB (3.5 GB) system partition limit, and print SHA256SUMS.txt.
+# 05_repack.sh — Repack the merged A-only system/ tree into a single system.img (EROFS lz4hc,12
+# or ext4), bundle untouched/boot-patched LineageOS 23.2 onclite hardware images (vendor, boot,
+# dtbo, vbmeta — NO firmware/modem/bootloader), and produce a TWRP/OrangeFox-flashable zip.
 set -euo pipefail
 
 if [[ $# -lt 3 ]]; then
@@ -22,49 +22,38 @@ EROFS_ALGO="${EROFS_ALGO:-lz4hc,12}"
 SYSTEM_LIMIT_MB="${SYSTEM_LIMIT_MB:-3584}"
 
 DONOR_FS_DIR="${WORK_DIR}/donor_fs"
+SYS_ROOT="${DONOR_FS_DIR}/system"
 BASE_IMG_DIR="${WORK_DIR}/base_images"
+MERGED_FC="${WORK_DIR}/merged_file_contexts"
 STAGE_DIR="${WORK_DIR}/zip_stage"
 BEFORE_TSV="${WORK_DIR}/partition_sizes_before.tsv"
 AFTER_TSV="${WORK_DIR}/partition_sizes_after.tsv"
-REPACK_TSV="${WORK_DIR}/partition_sizes_repacked.tsv"
 SIZE_REPORT="${WORK_DIR}/size_report.txt"
 BUILD_DATE="$(date -u +%Y%m%d)"
 OUT_ZIP="${OUT_DIR}/OOS16_${DONOR_TAG}_onclite_${BUILD_DATE}.zip"
 
-mkdir -p "${OUT_DIR}" "${STAGE_DIR}/images"
-: > "${REPACK_TSV}"
+mkdir -p "${OUT_DIR}" "${STAGE_DIR}/images" "${STAGE_DIR}/META-INF/com/google/android"
 : > "${SIZE_REPORT}"
 
 log_size() {
   echo "$*" | tee -a "${SIZE_REPORT}"
 }
 
-lookup_tsv_mb() {
-  local file="$1"
-  local key="$2"
-  if [[ -f "${file}" ]]; then
-    awk -F'\t' -v k="${key}" '$1 == k {print $2; exit}' "${file}"
-  fi
-}
+if [[ ! -d "${SYS_ROOT}" ]]; then
+  echo "ERROR: Merged system tree not found: ${SYS_ROOT}" >&2
+  exit 1
+fi
 
-# Print top 20 largest remaining directories inside my_product and my_stock before repacking
-for p in my_product my_stock; do
-  if [[ -d "${DONOR_FS_DIR}/${p}" ]]; then
-    log_size "=== Top 20 largest remaining directories in ${p} ==="
-    du -m --max-depth=3 "${DONOR_FS_DIR}/${p}" 2>/dev/null \
-      | sort -rn \
-      | head -n 20 \
-      | sed "s|${DONOR_FS_DIR}/||" \
-      | tee -a "${SIZE_REPORT}"
-    log_size ""
-  fi
-done
+# Verify no unmerged donor partitions remain (single A-only system.img expected)
+REMAINING_EXTRA="$(find "${DONOR_FS_DIR}" -mindepth 1 -maxdepth 1 -type d ! -name 'system' -printf '%f ' || true)"
+if [[ -n "${REMAINING_EXTRA}" ]]; then
+  echo "ERROR: Unmerged donor partitions still present in donor_fs/: ${REMAINING_EXTRA}" >&2
+  exit 1
+fi
 
 # Select strongest supported EROFS compressor cleanly
 choose_erofs_algo() {
   local requested="$1"
-  local help_out
-  help_out="$(mkfs.erofs --help 2>&1 || true)"
   local tmp_dir tmp_img
   tmp_dir="$(mktemp -d)"
   tmp_img="$(mktemp -u).erofs"
@@ -88,139 +77,227 @@ choose_erofs_algo() {
 
   if [[ -z "${chosen}" ]]; then
     echo "ERROR: No working mkfs.erofs compressor found among: ${candidates[*]}" >&2
-    echo "${help_out}" >&2
     exit 1
   fi
   printf '%s' "${chosen}"
 }
 
 ACTIVE_ER_ALGO=""
+SYS_IMG="${STAGE_DIR}/images/system.img"
+
 if [[ "${FS_TYPE}" == "erofs" ]]; then
   echo "=== erofs-utils info ==="
   mkfs.erofs -V 2>&1 | head -n 2 || true
   ACTIVE_ER_ALGO="$(choose_erofs_algo "${EROFS_ALGO}")"
   echo "Selected EROFS compression: -z ${ACTIVE_ER_ALGO}"
-  if [[ "${ACTIVE_ER_ALGO}" == lzma* ]]; then
-    echo "NOTE: microLZMA requires Linux kernel 5.16+ or explicit backport on onclite 4.19; verify kernel support before booting."
+
+  ER_ARGS=(-z "${ACTIVE_ER_ALGO}" -L "system")
+  # Force root ownership inside image (avoid runner uid/gid 1001:1001)
+  ER_HELP="$(mkfs.erofs --help 2>&1 || true)"
+  if grep -q -- '--all-root' <<<"${ER_HELP}"; then
+    ER_ARGS+=(--all-root)
   fi
+  # Apply merged SELinux file_contexts so /system, /system_ext, /product, /my_* keep valid labels
+  if [[ -s "${MERGED_FC}" ]] && grep -q -- '--file-contexts' <<<"${ER_HELP}"; then
+    echo "Applying SELinux file_contexts: ${MERGED_FC}"
+    ER_ARGS+=(--file-contexts="${MERGED_FC}")
+  else
+    echo "WARNING: --file-contexts not applied (missing file or flag)."
+  fi
+
+  echo "[repack:erofs] Building merged system.img (${ER_ARGS[*]})..."
+  mkfs.erofs "${ER_ARGS[@]}" "${SYS_IMG}" "${SYS_ROOT}" >/dev/null
+elif [[ "${FS_TYPE}" == "ext4" ]]; then
+  used_mb="$(du -sm "${SYS_ROOT}" | awk '{print $1}')"
+  size_mb=$(( used_mb + used_mb / 7 + 64 ))
+  echo "[repack:ext4] Building merged system.img: used=${used_mb} MB, image=${size_mb} MB"
+  truncate -s "${size_mb}M" "${SYS_IMG}"
+  mkfs.ext4 -q -F -L "system" -d "${SYS_ROOT}" "${SYS_IMG}"
+  e2fsck -fy "${SYS_IMG}" >/dev/null || true
+else
+  echo "ERROR: Unsupported repack filesystem '${FS_TYPE}' (use ext4 or erofs)." >&2
+  exit 1
 fi
 
-repack_ext4() {
-  local src_dir="$1"
-  local out_img="$2"
-  local label="$3"
+# Delete merged donor tree right after creating system.img to minimize runner disk usage
+rm -rf "${SYS_ROOT}"
+df -h /
 
-  local used_mb
-  used_mb="$(du -sm "${src_dir}" | awk '{print $1}')"
-  local size_mb=$(( used_mb + used_mb / 7 + 64 ))
-  (( size_mb < 64 )) && size_mb=64
+SYS_BYTES="$(stat -c%s "${SYS_IMG}")"
+SYS_MB=$(( (SYS_BYTES + 1048575) / 1048576 ))
 
-  echo "[repack:ext4] ${label}: used=${used_mb} MB, image=${size_mb} MB"
-  truncate -s "${size_mb}M" "${out_img}"
-  mkfs.ext4 -q -F -L "${label}" -d "${src_dir}" "${out_img}"
-  e2fsck -fy "${out_img}" >/dev/null || true
-}
+# Build size breakdown summary
+SUM_BEFORE="$(awk -F'\t' '{s+=$2} END {print s+0}' "${BEFORE_TSV}" 2>/dev/null || echo 0)"
+SUM_AFTER="$(awk -F'\t' '{s+=$2} END {print s+0}' "${AFTER_TSV}" 2>/dev/null || echo 0)"
+FREED_MB=$(( SUM_BEFORE - SUM_AFTER ))
+DELTA_MB=$(( SYS_MB - SYSTEM_LIMIT_MB ))
 
-repack_erofs() {
-  local src_dir="$1"
-  local out_img="$2"
-  local label="$3"
+log_size "=== MERGED SINGLE A-ONLY SYSTEM.IMG SIZE REPORT ==="
+log_size "Filesystem: ${FS_TYPE}${ACTIVE_ER_ALGO:+ (-z ${ACTIVE_ER_ALGO})}"
+log_size "Donor uncompressed BEFORE debloat: ${SUM_BEFORE} MB ($(awk -v m="${SUM_BEFORE}" 'BEGIN {printf "%.2f", m/1024}') GB)"
+log_size "Donor uncompressed AFTER debloat:  ${SUM_AFTER} MB ($(awk -v m="${SUM_AFTER}" 'BEGIN {printf "%.2f", m/1024}') GB)"
+log_size "Total freed by debloating:           ${FREED_MB} MB ($(awk -v m="${FREED_MB}" 'BEGIN {printf "%.2f", m/1024}') GB)"
+log_size "Merged system.img size:              ${SYS_MB} MB (${SYS_BYTES} bytes / $(awk -v m="${SYS_MB}" 'BEGIN {printf "%.2f", m/1024}') GB)"
+log_size "Target system partition limit:       ${SYSTEM_LIMIT_MB} MB ($(awk -v m="${SYSTEM_LIMIT_MB}" 'BEGIN {printf "%.2f", m/1024}') GB)"
 
-  echo "[repack:erofs] ${label} (-z ${ACTIVE_ER_ALGO})"
-  mkfs.erofs -z "${ACTIVE_ER_ALGO}" -L "${label}" "${out_img}" "${src_dir}" >/dev/null
-}
+if (( DELTA_MB <= 0 )); then
+  log_size "VERDICT: FITS inside ${SYSTEM_LIMIT_MB} MB with $((-DELTA_MB)) MB headroom."
+else
+  log_size "VERDICT: OVER LIMIT by ${DELTA_MB} MB! Aborting flashable zip build."
+  exit 1
+fi
 
-# Repack each donor partition and immediately delete its extracted tree to save runner disk
-for part_dir in "${DONOR_FS_DIR}"/*; do
-  [[ -d "${part_dir}" ]] || continue
-  part="$(basename "${part_dir}")"
-  out_img="${STAGE_DIR}/images/${part}.img"
-
-  case "${FS_TYPE}" in
-    ext4)
-      repack_ext4 "${part_dir}" "${out_img}" "${part}"
-      ;;
-    erofs)
-      repack_erofs "${part_dir}" "${out_img}" "${part}"
-      ;;
-    *)
-      echo "ERROR: Unsupported repack filesystem '${FS_TYPE}' (use ext4 or erofs)." >&2
-      exit 1
-      ;;
-  esac
-
-  img_bytes="$(stat -c%s "${out_img}")"
-  img_mb=$(( (img_bytes + 1048575) / 1048576 ))
-  printf '%s\t%s\t%s\n' "${part}" "${img_mb}" "${img_bytes}" >> "${REPACK_TSV}"
-  echo "[repack] ${part}.img = ${img_mb} MB (${img_bytes} bytes)"
-
-  rm -rf "${part_dir}"
-  df -h /
+# Bundle ONLY allowed base LineageOS 23.2 onclite images (NO firmware/modem/bootloader)
+ALLOWED_BASE=(vendor.img boot.img dtbo.img vbmeta.img)
+for img_name in "${ALLOWED_BASE[@]}"; do
+  src="${BASE_IMG_DIR}/${img_name}"
+  if [[ -f "${src}" ]]; then
+    echo "[base] Including ${img_name} ($(stat -c%s "${src}") bytes)"
+    mv "${src}" "${STAGE_DIR}/images/${img_name}"
+  else
+    echo "WARNING: Expected base image missing: ${img_name}" >&2
+  fi
 done
 
-# Build clear size breakdown table vs. 3,584 MB (3.5 GB) limit
-log_size "=== SIZE BREAKDOWN TABLE (${FS_TYPE}${ACTIVE_ER_ALGO:+ -z ${ACTIVE_ER_ALGO}}) ==="
-log_size "$(printf '%-18s | %11s | %10s | %12s' 'Partition' 'Before (MB)' 'After (MB)' 'Repacked (MB)')"
-log_size "-------------------|-------------|------------|--------------"
+# Record exact uncompressed byte sizes so update-binary validates partition capacity BEFORE flashing
+: > "${STAGE_DIR}/IMAGE_SIZES.txt"
+for img in "${STAGE_DIR}/images"/*.img; do
+  [[ -e "${img}" ]] || continue
+  printf '%s %s\n' "$(basename "${img}")" "$(stat -c%s "${img}")" >> "${STAGE_DIR}/IMAGE_SIZES.txt"
+done
 
-sum_before=0
-sum_after=0
-sum_repacked=0
+echo "=== IMAGE_SIZES.txt ==="
+cat "${STAGE_DIR}/IMAGE_SIZES.txt"
 
-while IFS=$'\t' read -r part rep_mb _bytes; do
-  b_mb="$(lookup_tsv_mb "${BEFORE_TSV}" "${part}")"
-  a_mb="$(lookup_tsv_mb "${AFTER_TSV}" "${part}")"
-  b_mb="${b_mb:-0}"
-  a_mb="${a_mb:-0}"
-  sum_before=$(( sum_before + b_mb ))
-  sum_after=$(( sum_after + a_mb ))
-  sum_repacked=$(( sum_repacked + rep_mb ))
-  log_size "$(printf '%-18s | %11d | %10d | %12d' "${part}" "${b_mb}" "${a_mb}" "${rep_mb}")"
-done < "${REPACK_TSV}"
-
-freed_mb=$(( sum_before - sum_after ))
-delta_mb=$(( sum_repacked - SYSTEM_LIMIT_MB ))
-log_size "-------------------|-------------|------------|--------------"
-log_size "$(printf '%-18s | %11d | %10d | %12d' 'COMBINED DONOR' "${sum_before}" "${sum_after}" "${sum_repacked}")"
-log_size ""
-log_size "Total freed by debloating (uncompressed): ${freed_mb} MB ($(awk -v m="${freed_mb}" 'BEGIN {printf "%.2f", m/1024}') GB)"
-log_size "Combined donor ${FS_TYPE} total: ${sum_repacked} MB ($(awk -v m="${sum_repacked}" 'BEGIN {printf "%.2f", m/1024}') GB)"
-log_size "Target system partition limit: ${SYSTEM_LIMIT_MB} MB ($(awk -v m="${SYSTEM_LIMIT_MB}" 'BEGIN {printf "%.2f", m/1024}') GB)"
-if (( delta_mb <= 0 )); then
-  log_size "VERDICT: FITS inside ${SYSTEM_LIMIT_MB} MB with $((-delta_mb)) MB headroom."
-else
-  log_size "VERDICT: OVER LIMIT by ${delta_mb} MB ($(awk -v m="${delta_mb}" 'BEGIN {printf "%.2f", m/1024}') GB) — further debloat or repartition required."
-fi
-
-# Copy untouched LineageOS 23.2 onclite hardware/kernel images
-if [[ -d "${BASE_IMG_DIR}" ]]; then
-  for img in "${BASE_IMG_DIR}"/*.img; do
-    [[ -e "${img}" ]] || continue
-    echo "[base] Including $(basename "${img}")"
-    mv "${img}" "${STAGE_DIR}/images/"
-  done
-fi
-
-# Include reports and non-flashable bring-up metadata (no recovery flasher zip yet)
-cp -f "${WORK_DIR}/debloat_report.txt" "${STAGE_DIR}/" 2>/dev/null || true
-cp -f "${WORK_DIR}/patch_report.txt" "${STAGE_DIR}/" 2>/dev/null || true
-cp -f "${SIZE_REPORT}" "${STAGE_DIR}/" 2>/dev/null || true
+# Copy reports & metadata
+for rpt in debloat_report.txt patch_report.txt merge_report.txt boot_patch_report.txt base_inspect_report.txt size_report.txt; do
+  [[ -f "${WORK_DIR}/${rpt}" ]] && cp -f "${WORK_DIR}/${rpt}" "${STAGE_DIR}/"
+done
 
 cat > "${STAGE_DIR}/PORT_INFO.txt" <<EOF
-Archive: OxygenOS 16 (${DONOR_TAG}) -> Redmi Y3 (onclite) [Bring-up images ONLY — NOT a flashable recovery zip]
-Base: LineageOS 23.2 (Android 16) onclite (vendor, odm, boot, dtbo, vbmeta, kernel 4.19)
+ROM: OxygenOS 16 (${DONOR_TAG}) -> Redmi Y3 (onclite) [A-only merged EROFS system.img]
+Base: LineageOS 23.2 (Android 16) onclite (vendor, boot [permissive], dtbo, vbmeta)
 Build Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)
-Repack Filesystem: ${FS_TYPE}${ACTIVE_ER_ALGO:+ (-z ${ACTIVE_ER_ALGO})}
-Combined Donor Size: ${sum_repacked} MB vs ${SYSTEM_LIMIT_MB} MB limit
-
-NOTE: This archive stores raw partition images under images/ plus reports.
-Do not flash directly as a recovery zip; review size_report.txt and partition layout first.
+System Filesystem: ${FS_TYPE}${ACTIVE_ER_ALGO:+ (-z ${ACTIVE_ER_ALGO})}
+Merged system.img: ${SYS_MB} MB (${SYS_BYTES} bytes) vs ${SYSTEM_LIMIT_MB} MB limit
+Included partitions: system, vendor, boot, dtbo, vbmeta (NO firmware/modem/bootloader)
 EOF
 
-echo "=== Packaging output archive: ${OUT_ZIP} ==="
+# Write real TWRP/OrangeFox-flashable update-binary targeting A-only onclite block paths
+cat > "${STAGE_DIR}/META-INF/com/google/android/update-binary" <<'EOF'
+#!/sbin/sh
+# TWRP / OrangeFox flasher for OxygenOS 16 (CPH2621) A-only port on Redmi Y3 (onclite / onc)
+OUTFD="$2"
+ZIPFILE="$3"
+
+ui_print() {
+  echo "ui_print $1" > "/proc/self/fd/${OUTFD}"
+  echo "ui_print" > "/proc/self/fd/${OUTFD}"
+}
+
+abort() {
+  ui_print "ERROR: $1"
+  exit 1
+}
+
+ui_print "========================================"
+ui_print " OxygenOS 16 (CPH2621) for Redmi Y3"
+ui_print " A-only merged EROFS bring-up build"
+ui_print "========================================"
+
+# 1. Verify target device codename (onclite or onc)
+DEV="$(getprop ro.product.device 2>/dev/null || true)"
+[ -z "${DEV}" ] && DEV="$(getprop ro.build.product 2>/dev/null || true)"
+[ -z "${DEV}" ] && DEV="$(getprop ro.product.vendor.device 2>/dev/null || true)"
+ui_print "Detected device: ${DEV:-unknown}"
+case "${DEV}" in
+  onclite|onc)
+    ;;
+  *)
+    abort "Unsupported device '${DEV}'. Expected 'onclite' or 'onc'."
+    ;;
+esac
+
+# 2. Locate by-name block directory
+BY_NAME="/dev/block/bootdevice/by-name"
+if [ ! -d "${BY_NAME}" ]; then
+  BY_NAME="/dev/block/platform/soc/7824900.sdhci/by-name"
+fi
+[ -d "${BY_NAME}" ] || abort "Could not find by-name block directory!"
+ui_print "Using block path: ${BY_NAME}"
+
+# 3. Ensure target partitions are unmounted before raw writes
+for mp in /system_root /system /vendor /system_ext /product /my_product /my_stock; do
+  umount "${mp}" >/dev/null 2>&1 || true
+done
+
+# 4. Read exact image sizes from IMAGE_SIZES.txt and check partition capacity BEFORE writing
+SIZES_FILE="/tmp/oos16_image_sizes.txt"
+unzip -p "${ZIPFILE}" "IMAGE_SIZES.txt" > "${SIZES_FILE}" 2>/dev/null || abort "Missing IMAGE_SIZES.txt in zip."
+
+check_part_size() {
+  part="$1"
+  img="${part}.img"
+  dev="${BY_NAME}/${part}"
+  [ -e "${dev}" ] || abort "Missing block device: ${dev}"
+  img_sz="$(awk -v i="${img}" '$1 == i {print $2; exit}' "${SIZES_FILE}")"
+  [ -n "${img_sz}" ] || return 1
+  part_sz="$(blockdev --getsize64 "${dev}" 2>/dev/null || echo 0)"
+  ui_print "Check ${part}: image=${img_sz} B / partition=${part_sz} B"
+  if [ "${part_sz}" -gt 0 ] && [ "${img_sz}" -gt "${part_sz}" ]; then
+    abort "${img} (${img_sz} B) exceeds ${part} partition (${part_sz} B)!"
+  fi
+  return 0
+}
+
+# Validate all images present in zip before touching flash
+for p in vbmeta dtbo vendor system boot; do
+  if grep -q "^${p}.img " "${SIZES_FILE}"; then
+    check_part_size "${p}" || abort "Size check failed for ${p}"
+  fi
+done
+
+# 5. Stream each image directly to block device (safe for 3-4 GB RAM; no /tmp 2.7 GB copy!)
+# Flash boot LAST so an interrupted write leaves the previous boot image intact.
+flash_part() {
+  part="$1"
+  img="${part}.img"
+  dev="${BY_NAME}/${part}"
+  grep -q "^${img} " "${SIZES_FILE}" || return 0
+  ui_print "Flashing ${img} -> ${dev} ..."
+  unzip -p "${ZIPFILE}" "images/${img}" | dd of="${dev}" bs=4194304 || abort "Failed flashing ${img}!"
+  sync
+  ui_print "Finished ${part}."
+}
+
+flash_part vbmeta
+flash_part dtbo
+flash_part vendor
+flash_part system
+flash_part boot
+
+rm -f "${SIZES_FILE}"
+ui_print "========================================"
+ui_print " Flash complete!"
+ui_print " First boot tip: format/wipe Data if"
+ui_print " switching from another ROM."
+ui_print "========================================"
+exit 0
+EOF
+chmod 0755 "${STAGE_DIR}/META-INF/com/google/android/update-binary"
+
+cat > "${STAGE_DIR}/META-INF/com/google/android/updater-script" <<'EOF'
+# Dummy updater-script (all flashing logic lives in update-binary)
+EOF
+
+echo "=== Packaging TWRP/OrangeFox-flashable zip (STORE -0 for fast reliable streaming): ${OUT_ZIP} ==="
 (
   cd "${STAGE_DIR}"
-  7z a -tzip -mx=1 "${OUT_ZIP}" ./* >/dev/null
+  if command -v zip >/dev/null 2>&1; then
+    zip -0 -r -q "${OUT_ZIP}" .
+  else
+    7z a -tzip -mx=0 "${OUT_ZIP}" ./* >/dev/null
+  fi
 )
 rm -rf "${STAGE_DIR}"
 ls -lh "${OUT_ZIP}"
