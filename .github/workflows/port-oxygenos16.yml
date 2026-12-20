@@ -99,6 +99,7 @@ jobs:
             curl \
             python3 \
             ca-certificates
+          sudo apt-get install -y --no-install-recommends secilc attr || true
 
           # Try installing lpunpack/lpmake from apt if available; fall back to prebuilt static binaries
           if ! command -v lpunpack >/dev/null 2>&1 || ! command -v lpmake >/dev/null 2>&1; then

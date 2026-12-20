@@ -224,19 +224,37 @@ if [[ -f "${BOOT_WORK}/ramdisk.cpio" ]]; then
   done
 fi
 
-# Step 4: Patch cmdline to include androidboot.selinux=permissive
+# Step 4: Patch cmdline to include BOTH androidboot.selinux=permissive and printk.devkmsg=on
 CMDLINE_PATCHED=0
-if printf '%s' "${ORIG_CMDLINE}" | grep -qE '(^|[[:space:]])androidboot\.selinux=permissive([[:space:]]|$)'; then
+NEW_CMDLINE="${ORIG_CMDLINE}"
+
+if printf '%s' "${NEW_CMDLINE}" | grep -qE '(^|[[:space:]])androidboot\.selinux=permissive([[:space:]]|$)'; then
   log "OK: boot.img cmdline already contains androidboot.selinux=permissive"
 else
-  if printf '%s' "${ORIG_CMDLINE}" | grep -qE '(^|[[:space:]])androidboot\.selinux=[^[:space:]]+'; then
-    NEW_CMDLINE="$(printf '%s' "${ORIG_CMDLINE}" | sed -E 's/(^|[[:space:]])androidboot\.selinux=[^[:space:]]+/\1androidboot.selinux=permissive/')"
-  elif [[ -n "${ORIG_CMDLINE}" ]]; then
-    NEW_CMDLINE="${ORIG_CMDLINE} androidboot.selinux=permissive"
+  if printf '%s' "${NEW_CMDLINE}" | grep -qE '(^|[[:space:]])androidboot\.selinux=[^[:space:]]+'; then
+    NEW_CMDLINE="$(printf '%s' "${NEW_CMDLINE}" | sed -E 's/(^|[[:space:]])androidboot\.selinux=[^[:space:]]+/\1androidboot.selinux=permissive/')"
+  elif [[ -n "${NEW_CMDLINE}" ]]; then
+    NEW_CMDLINE="${NEW_CMDLINE} androidboot.selinux=permissive"
   else
     NEW_CMDLINE="androidboot.selinux=permissive"
   fi
+  CMDLINE_PATCHED=1
+fi
 
+if printf '%s' "${NEW_CMDLINE}" | grep -qE '(^|[[:space:]])printk\.devkmsg=on([[:space:]]|$)'; then
+  log "OK: boot.img cmdline already contains printk.devkmsg=on"
+else
+  if printf '%s' "${NEW_CMDLINE}" | grep -qE '(^|[[:space:]])printk\.devkmsg=[^[:space:]]+'; then
+    NEW_CMDLINE="$(printf '%s' "${NEW_CMDLINE}" | sed -E 's/(^|[[:space:]])printk\.devkmsg=[^[:space:]]+/\1printk.devkmsg=on/')"
+  elif [[ -n "${NEW_CMDLINE}" ]]; then
+    NEW_CMDLINE="${NEW_CMDLINE} printk.devkmsg=on"
+  else
+    NEW_CMDLINE="printk.devkmsg=on"
+  fi
+  CMDLINE_PATCHED=1
+fi
+
+if (( CMDLINE_PATCHED == 1 )); then
   log "Patching cmdline -> ${NEW_CMDLINE}"
   python3 - "${BOOT_WORK}/header" "${NEW_CMDLINE}" <<'PY'
 import sys
@@ -256,7 +274,6 @@ if not replaced:
 with open(path, "w", encoding="utf-8") as f:
     f.write("\n".join(out) + "\n")
 PY
-  CMDLINE_PATCHED=1
 fi
 
 # Step 5: Repack & independently verify
@@ -282,6 +299,10 @@ if (( KERNEL_SWAPPED == 1 || RAMDISK_PATCHED == 1 || CMDLINE_PATCHED == 1 )); th
   log "Verified repacked cmdline: ${VERIFY_CMDLINE}"
   if ! printf '%s' "${VERIFY_CMDLINE}" | grep -qE '(^|[[:space:]])androidboot\.selinux=permissive([[:space:]]|$)'; then
     echo "ERROR: Verification failed — androidboot.selinux=permissive missing after repack!" >&2
+    exit 1
+  fi
+  if ! printf '%s' "${VERIFY_CMDLINE}" | grep -qE '(^|[[:space:]])printk\.devkmsg=on([[:space:]]|$)'; then
+    echo "ERROR: Verification failed — printk.devkmsg=on missing after repack!" >&2
     exit 1
   fi
 

@@ -85,6 +85,187 @@ for sym in "${REQUIRED_SYMLINKS[@]}"; do
   log_size "  [OK] /${sym} -> ${actual_target}"
 done
 
+# Pre-pack Safety Check 1b: Patch vendor.img (fstab.qcom, strip nlmsg rules, compile precompiled_sepolicy -c 30, sync all 3 .sha256 files)
+# Runs BEFORE deleting ${SYS_ROOT} so secilc and sha256 sync read directly from the merged system tree.
+if [[ -f "${BASE_IMG_DIR}/vendor.img" ]]; then
+  echo ""
+  echo "=== Patching vendor.img (fstab.qcom + SELinux nlmsg strip + precompiled_sepolicy -c 30 + 3x .sha256 sync) ==="
+  ven_mnt="$(mktemp -d)"
+  if sudo mount -o loop,rw "${BASE_IMG_DIR}/vendor.img" "${ven_mnt}"; then
+    ven_fstab="${ven_mnt}/etc/fstab.qcom"
+    if [[ -f "${ven_fstab}" ]]; then
+      echo "--- vendor/etc/fstab.qcom BEFORE (/system, /cache, /data) ---"
+      sudo grep -E '[[:space:]]/(system|cache|data)[[:space:]]' "${ven_fstab}" || true
+      sudo python3 - "${ven_fstab}" "${FS_TYPE}" <<'PY'
+import sys
+
+path, target_fs = sys.argv[1], sys.argv[2]
+with open(path, "r", encoding="utf-8") as f:
+    content = f.read()
+
+out = []
+changed = False
+for line in content.splitlines(keepends=True):
+    stripped = line.strip()
+    if stripped and not stripped.startswith("#"):
+        parts = stripped.split()
+        if len(parts) >= 5 and parts[1] == "/system":
+            src, mnt, _fstype, _opts, flags = parts[0], parts[1], parts[2], parts[3], parts[4]
+            extra = " ".join(parts[5:])
+            if target_fs == "erofs":
+                new_fs = "erofs"
+                new_opts = "ro"
+            else:
+                new_fs = "ext4"
+                new_opts = "ro,barrier=1,discard"
+            flag_list = [x for x in flags.split(",") if x and x != "avb" and not x.startswith("avb=")]
+            for req in ("wait", "first_stage_mount"):
+                if req not in flag_list:
+                    flag_list.append(req)
+            nl = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+            new_line = f"{src:<34} {mnt:<27} {new_fs:<8} {new_opts:<88} {','.join(flag_list)}"
+            if extra:
+                new_line += " " + extra
+            new_line += nl
+            if new_line != line:
+                changed = True
+            out.append(new_line)
+            continue
+    out.append(line)
+
+if changed:
+    with open(path, "r+", encoding="utf-8") as f:
+        f.seek(0)
+        f.write("".join(out))
+        f.truncate()
+print("vendor_fstab_patch:", "CHANGED" if changed else "UNCHANGED")
+PY
+      echo "--- vendor/etc/fstab.qcom AFTER (/system, /cache, /data) ---"
+      sudo grep -E '[[:space:]]/(system|cache|data)[[:space:]]' "${ven_fstab}" || true
+      v_after="$(sudo grep -E '[[:space:]]/system[[:space:]]' "${ven_fstab}" | head -n 1 || true)"
+      if printf '%s' "${v_after}" | grep -qE '(^|,)avb(,|$|=)'; then
+        sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"
+        echo "ERROR: vendor/etc/fstab.qcom /system line still contains avb!" >&2
+        exit 1
+      fi
+      if [[ "${FS_TYPE}" == "erofs" ]]; then
+        printf '%s' "${v_after}" | grep -qE '[[:space:]]erofs[[:space:]]+ro[[:space:]]' || { sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"; echo "ERROR: vendor fstab not erofs ro!" >&2; exit 1; }
+      else
+        printf '%s' "${v_after}" | grep -qE '[[:space:]]ext4[[:space:]]+ro,barrier=1,discard[[:space:]]' || { sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"; echo "ERROR: vendor fstab not ext4 ro,barrier=1,discard!" >&2; exit 1; }
+      fi
+      for mp in cache data; do
+        mline="$(sudo grep -E "[[:space:]]/${mp}[[:space:]]" "${ven_fstab}" | head -n 1 || true)"
+        if [[ -n "${mline}" ]] && ! printf '%s' "${mline}" | grep -qE '[[:space:]]f2fs[[:space:]]'; then
+          sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"
+          echo "ERROR: vendor/etc/fstab.qcom /${mp} is no longer f2fs!" >&2
+          exit 1
+        fi
+      done
+    else
+      echo "WARNING: vendor/etc/fstab.qcom not found in vendor.img!" >&2
+    fi
+
+    # Strip conflicting nlmsg rules from vendor/etc/selinux/vendor_sepolicy.cil (in-place to preserve xattr)
+    ven_cil="${ven_mnt}/etc/selinux/vendor_sepolicy.cil"
+    if [[ -f "${ven_cil}" ]]; then
+      echo "--- Stripping nlmsg lines from vendor/etc/selinux/vendor_sepolicy.cil ---"
+      sudo python3 - "${ven_cil}" <<'PY' | tee -a "${SIZE_REPORT}"
+import sys
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    lines = f.readlines()
+kept = [l for l in lines if "nlmsg" not in l]
+removed = len(lines) - len(kept)
+print(f"vendor_sepolicy.cil: {len(lines)} -> {len(kept)} lines (removed {removed} nlmsg line(s))")
+if removed > 0:
+    with open(path, "r+", encoding="utf-8") as f:
+        f.seek(0)
+        f.writelines(kept)
+        f.truncate()
+PY
+    fi
+
+    # Compile precompiled_sepolicy (-c 30 for kernel 4.9.337) if secilc is available
+    plat_ver="$(sudo cat "${ven_mnt}/etc/selinux/plat_sepolicy_vers.txt" 2>/dev/null | tr -d '[:space:]' || echo '202504')"
+    genfs_ver="$(sudo cat "${ven_mnt}/etc/selinux/genfs_labels_version.txt" 2>/dev/null | tr -d '[:space:]' || echo "${plat_ver}")"
+    if command -v secilc >/dev/null 2>&1 && [[ -f "${ven_cil}" ]]; then
+      echo "--- Compiling precompiled_sepolicy with secilc (-c 30, mapping=${plat_ver}, genfs=${genfs_ver}) ---"
+      CIL_FILES=(
+        "${SYS_ROOT}/system/etc/selinux/plat_sepolicy.cil"
+        "${SYS_ROOT}/system/etc/selinux/mapping/${plat_ver}.cil"
+      )
+      for opt_cil in \
+        "${SYS_ROOT}/system/etc/selinux/mapping/${plat_ver}.compat.cil" \
+        "${SYS_ROOT}/system/etc/selinux/plat_sepolicy_genfs_${genfs_ver}.cil" \
+        "${SYS_ROOT}/system/system_ext/etc/selinux/system_ext_sepolicy.cil" \
+        "${SYS_ROOT}/system/system_ext/etc/selinux/mapping/${plat_ver}.cil" \
+        "${SYS_ROOT}/system/system_ext/etc/selinux/mapping/${plat_ver}.compat.cil" \
+        "${SYS_ROOT}/system/product/etc/selinux/product_sepolicy.cil" \
+        "${SYS_ROOT}/system/product/etc/selinux/mapping/${plat_ver}.cil" \
+        "${SYS_ROOT}/system/product/etc/selinux/mapping/${plat_ver}.compat.cil" \
+        "${ven_mnt}/etc/selinux/plat_pub_versioned.cil" \
+        "${ven_cil}"; do
+        [[ -s "${opt_cil}" ]] && CIL_FILES+=("${opt_cil}")
+      done
+
+      TMP_POL="$(mktemp)"
+      sudo secilc -m -M true -G -N -c 30 -o "${TMP_POL}" -f /dev/null "${CIL_FILES[@]}"
+      echo "Compiled precompiled_sepolicy: $(stat -c%s "${TMP_POL}") bytes" | tee -a "${SIZE_REPORT}"
+      # Overwrite in place to preserve inode + u:object_r:vendor_configs_file:s0 xattr
+      sudo python3 - "${TMP_POL}" "${ven_mnt}/etc/selinux/precompiled_sepolicy" <<'PY'
+import sys
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, "rb") as f:
+    data = f.read()
+with open(dst, "r+b") as f:
+    f.seek(0)
+    f.write(data)
+    f.truncate()
+PY
+      rm -f "${TMP_POL}"
+    else
+      echo "WARNING: secilc not available — skipping precompiled_sepolicy recompile (ensure secilc is installed in CI)." | tee -a "${SIZE_REPORT}"
+    fi
+
+    # Sync ALL 3 .sha256 pairs byte-for-byte (in-place to preserve security.selinux xattr)
+    echo "--- Syncing all 3 SELinux .sha256 files in vendor/etc/selinux/ ---"
+    for pair in \
+      "system/etc/selinux/plat_sepolicy_and_mapping.sha256:precompiled_sepolicy.plat_sepolicy_and_mapping.sha256" \
+      "system/system_ext/etc/selinux/system_ext_sepolicy_and_mapping.sha256:precompiled_sepolicy.system_ext_sepolicy_and_mapping.sha256" \
+      "system/product/etc/selinux/product_sepolicy_and_mapping.sha256:precompiled_sepolicy.product_sepolicy_and_mapping.sha256"; do
+      src_rel="${pair%%:*}"
+      dst_name="${pair#*:}"
+      src_file="${SYS_ROOT}/${src_rel}"
+      dst_file="${ven_mnt}/etc/selinux/${dst_name}"
+      if [[ -f "${src_file}" && -f "${dst_file}" ]]; then
+        sudo python3 - "${src_file}" "${dst_file}" <<'PY'
+import sys
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, "rb") as f:
+    data = f.read()
+with open(dst, "r+b") as f:
+    f.seek(0)
+    f.write(data)
+    f.truncate()
+PY
+        sudo cmp -s "${src_file}" "${dst_file}" || { sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"; echo "ERROR: SHA256 sync verify failed for ${dst_name}!" >&2; exit 1; }
+        echo "  [SYNC-OK] ${dst_name} = $(tr -d '\r\n' < "${src_file}")" | tee -a "${SIZE_REPORT}"
+      else
+        echo "  [SYNC-WARN] Missing pair: ${src_file} -> ${dst_file}" | tee -a "${SIZE_REPORT}"
+      fi
+    done
+
+    sync
+    sudo umount "${ven_mnt}"
+    rmdir "${ven_mnt}"
+    e2fsck -fy "${BASE_IMG_DIR}/vendor.img" >/dev/null || true
+  else
+    rmdir "${ven_mnt}" 2>/dev/null || true
+    echo "ERROR: Could not loop-mount vendor.img rw to patch fstab/SELinux!" >&2
+    exit 1
+  fi
+fi
+
 # Select strongest supported EROFS compressor cleanly
 choose_erofs_algo() {
   local requested="$1"
@@ -140,9 +321,95 @@ if [[ "${FS_TYPE}" == "erofs" ]]; then
   echo "[repack:erofs] Building merged system.img (${ER_ARGS[*]})..."
   mkfs.erofs "${ER_ARGS[@]}" "${SYS_IMG}" "${SYS_ROOT}" >/dev/null
 elif [[ "${FS_TYPE}" == "ext4" ]]; then
-  # Ensure root ownership inside merged ext4 image (avoid runner uid/gid 1001:1001)
+  # Ensure root ownership AND full SELinux security.selinux xattrs inside merged ext4 system.img
+  # (prevents SetupSelinux restorecon("/system/bin/init") EROFS -> FATAL reboot to bootloader!).
   echo "[repack:ext4] Setting root:root ownership on merged system/ tree..."
   sudo chown -Rh 0:0 "${SYS_ROOT}"
+
+  if [[ -s "${MERGED_FC}" ]]; then
+    echo "[repack:ext4] Applying SELinux security.selinux xattrs from ${MERGED_FC}..."
+    sudo python3 - "${SYS_ROOT}" "${MERGED_FC}" <<'PY'
+import os, re, stat, sys
+
+sys_root = os.path.abspath(sys.argv[1])
+fc_path = sys.argv[2]
+
+# Load file_contexts preserving LAST-match-wins order (official plat/system_ext/product after fallbacks)
+rules = []
+ftype_map = {
+    "--": stat.S_IFREG,
+    "-d": stat.S_IFDIR,
+    "-l": stat.S_IFLNK,
+    "-c": stat.S_IFCHR,
+    "-b": stat.S_IFBLK,
+    "-p": stat.S_IFIFO,
+    "-s": stat.S_IFSOCK,
+}
+with open(fc_path, "r", encoding="utf-8", errors="ignore") as f:
+    for line in f:
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        parts = s.split()
+        if len(parts) == 2:
+            pat, ftype_spec, ctx = parts[0], None, parts[1]
+        elif len(parts) == 3 and parts[1] in ftype_map:
+            pat, ftype_spec, ctx = parts[0], ftype_map[parts[1]], parts[2]
+        else:
+            continue
+        if ctx == "<<none>>":
+            continue
+        try:
+            rx = re.compile(f"^{pat}$")
+        except re.error:
+            continue
+        rules.append((rx, ftype_spec, ctx))
+
+rules.reverse()  # Check from last to first so first hit == last-match-wins
+
+def lookup_ctx(rel_path, mode):
+    fmt = stat.S_IFMT(mode)
+    for rx, ftype_spec, ctx in rules:
+        if ftype_spec is not None and ftype_spec != fmt:
+            continue
+        if rx.match(rel_path):
+            return ctx
+    return "u:object_r:system_file:s0"
+
+labeled = 0
+skipped_symlink = 0
+errors = 0
+import errno
+def apply_one(full_path):
+    global labeled, skipped_symlink, errors
+    rel = full_path[len(sys_root):] or "/"
+    try:
+        st = os.lstat(full_path)
+        ctx = lookup_ctx(rel, st.st_mode)
+        os.setxattr(full_path, b"security.selinux", ctx.encode("ascii") + b"\x00", follow_symlinks=False)
+        labeled += 1
+    except OSError as e:
+        if e.errno == errno.EOPNOTSUPP and stat.S_ISLNK(st.st_mode):
+            skipped_symlink += 1
+        else:
+            errors += 1
+            if errors <= 5:
+                print(f"  [XATTR-ERR] {rel}: {e}")
+
+apply_one(sys_root)
+for dp, dns, fns in os.walk(sys_root, followlinks=False):
+    for d in dns:
+        apply_one(os.path.join(dp, d))
+    for fn in fns:
+        apply_one(os.path.join(dp, fn))
+
+print(f"Applied security.selinux xattrs to {labeled} inodes (skipped_symlink={skipped_symlink}, errors={errors})")
+if labeled == 0 or errors > 10:
+    sys.exit(f"ERROR: SELinux labeling failed (labeled={labeled}, errors={errors})")
+PY
+  else
+    echo "WARNING: merged_file_contexts missing; system.img will lack SELinux xattrs!" >&2
+  fi
 
   # Tight safe headroom: ~5.5% over actual used MiB + 0% reserved blocks (-m 0)
   used_mb="$(sudo du -sm "${SYS_ROOT}" | awk '{print $1}')"
@@ -164,6 +431,18 @@ elif [[ "${FS_TYPE}" == "ext4" ]]; then
   sudo chown "$(id -u):$(id -g)" "${SYS_IMG}"
   echo "[repack:ext4] Running e2fsck -fy..."
   e2fsck -fy "${SYS_IMG}" || true
+
+  # Verify security.selinux xattrs actually landed inside system.img
+  echo "[repack:ext4] Verifying security.selinux xattrs inside system.img..."
+  for check_p in /system/bin/init /system/bin/bootstrap/linker64 /system/etc/selinux/plat_file_contexts; do
+    ea_out="$(debugfs -R "ea_get ${check_p} security.selinux" "${SYS_IMG}" 2>&1 || true)"
+    echo "  [EA] ${check_p}: $(echo "${ea_out}" | tr '\n' ' ')" | tee -a "${SIZE_REPORT}"
+  done
+  init_ea="$(debugfs -R "ea_get /system/bin/init security.selinux" "${SYS_IMG}" 2>&1 || true)"
+  if ! printf '%s' "${init_ea}" | grep -q 'u:object_r:init_exec:s0'; then
+    echo "ERROR: /system/bin/init missing u:object_r:init_exec:s0 xattr in system.img!" >&2
+    exit 1
+  fi
 else
   echo "ERROR: Unsupported repack filesystem '${FS_TYPE}' (use ext4 or erofs)." >&2
   exit 1
@@ -204,95 +483,7 @@ else
   exit 1
 fi
 
-# Patch vendor/etc/fstab.qcom /system line (remove avb for BOTH ext4 and erofs; keep cache/data f2fs intact)
-if [[ -f "${BASE_IMG_DIR}/vendor.img" ]]; then
-  echo ""
-  echo "=== Patching vendor/etc/fstab.qcom (target=${FS_TYPE}, remove avb, preserve inode & SELinux xattr) ==="
-  ven_mnt="$(mktemp -d)"
-  if sudo mount -o loop,rw "${BASE_IMG_DIR}/vendor.img" "${ven_mnt}"; then
-    ven_fstab="${ven_mnt}/etc/fstab.qcom"
-    if [[ -f "${ven_fstab}" ]]; then
-      echo "--- vendor/etc/fstab.qcom BEFORE (/system, /cache, /data) ---"
-      sudo grep -E '[[:space:]]/(system|cache|data)[[:space:]]' "${ven_fstab}" || true
-      sudo python3 - "${ven_fstab}" "${FS_TYPE}" <<'PY'
-import sys
-
-path, target_fs = sys.argv[1], sys.argv[2]
-with open(path, "r", encoding="utf-8") as f:
-    content = f.read()
-
-out = []
-changed = False
-for line in content.splitlines(keepends=True):
-    stripped = line.strip()
-    if stripped and not stripped.startswith("#"):
-        parts = stripped.split()
-        if len(parts) >= 5 and parts[1] == "/system":
-            src, mnt, _fstype, _opts, flags = parts[0], parts[1], parts[2], parts[3], parts[4]
-            extra = " ".join(parts[5:])
-            if target_fs == "erofs":
-                new_fs = "erofs"
-                new_opts = "ro"
-            else:
-                new_fs = "ext4"
-                new_opts = "ro,barrier=1,discard"
-            flag_list = [x for x in flags.split(",") if x and x != "avb" and not x.startswith("avb=")]
-            for req in ("wait", "first_stage_mount"):
-                if req not in flag_list:
-                    flag_list.append(req)
-            nl = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
-            new_line = f"{src:<34} {mnt:<27} {new_fs:<8} {new_opts:<88} {','.join(flag_list)}"
-            if extra:
-                new_line += " " + extra
-            new_line += nl
-            if new_line != line:
-                changed = True
-            out.append(new_line)
-            continue
-    out.append(line)
-
-if changed:
-    # Overwrite in place so inode, mode, uid/gid, and security.selinux xattr are preserved
-    with open(path, "r+", encoding="utf-8") as f:
-        f.seek(0)
-        f.write("".join(out))
-        f.truncate()
-print("vendor_fstab_patch:", "CHANGED" if changed else "UNCHANGED")
-PY
-      echo "--- vendor/etc/fstab.qcom AFTER (/system, /cache, /data) ---"
-      sudo grep -E '[[:space:]]/(system|cache|data)[[:space:]]' "${ven_fstab}" || true
-      v_after="$(sudo grep -E '[[:space:]]/system[[:space:]]' "${ven_fstab}" | head -n 1 || true)"
-      if printf '%s' "${v_after}" | grep -qE '(^|,)avb(,|$|=)'; then
-        sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"
-        echo "ERROR: vendor/etc/fstab.qcom /system line still contains avb!" >&2
-        exit 1
-      fi
-      if [[ "${FS_TYPE}" == "erofs" ]]; then
-        printf '%s' "${v_after}" | grep -qE '[[:space:]]erofs[[:space:]]+ro[[:space:]]' || { sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"; echo "ERROR: vendor fstab not erofs ro!" >&2; exit 1; }
-      else
-        printf '%s' "${v_after}" | grep -qE '[[:space:]]ext4[[:space:]]+ro,barrier=1,discard[[:space:]]' || { sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"; echo "ERROR: vendor fstab not ext4 ro,barrier=1,discard!" >&2; exit 1; }
-      fi
-      for mp in cache data; do
-        mline="$(sudo grep -E "[[:space:]]/${mp}[[:space:]]" "${ven_fstab}" | head -n 1 || true)"
-        if [[ -n "${mline}" ]] && ! printf '%s' "${mline}" | grep -qE '[[:space:]]f2fs[[:space:]]'; then
-          sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"
-          echo "ERROR: vendor/etc/fstab.qcom /${mp} is no longer f2fs!" >&2
-          exit 1
-        fi
-      done
-    else
-      echo "WARNING: vendor/etc/fstab.qcom not found in vendor.img!" >&2
-    fi
-    sync
-    sudo umount "${ven_mnt}"
-    rmdir "${ven_mnt}"
-    e2fsck -fy "${BASE_IMG_DIR}/vendor.img" >/dev/null || true
-  else
-    rmdir "${ven_mnt}" 2>/dev/null || true
-    echo "ERROR: Could not loop-mount vendor.img rw to patch etc/fstab.qcom!" >&2
-    exit 1
-  fi
-fi
+# vendor.img already patched (fstab.qcom, nlmsg strip, precompiled_sepolicy -c 30, 3x .sha256 sync) above before deleting SYS_ROOT.
 
 # Pre-pack Safety Check 2: Inspect/patch base vbmeta.img AVB0 flags -> 3 (verity + verification disabled)
 if [[ -f "${BASE_IMG_DIR}/vbmeta.img" ]]; then
