@@ -1,0 +1,82 @@
+name: Test Blomp S3 Upload
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-blomp:
+    name: Verify Blomp S3 credentials and upload test file
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Install rclone
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends rclone ca-certificates
+          rclone version | head -n 1
+
+      - name: Test listing and uploading a small file to Blomp S3
+        env:
+          BLOMP_ACCESS_KEY: ${{ secrets.BLOMP_ACCESS_KEY }}
+          BLOMP_SECRET_KEY: ${{ secrets.BLOMP_SECRET_KEY }}
+          BLOMP_BUCKET: ${{ secrets.BLOMP_BUCKET }}
+        run: |
+          set -euo pipefail
+          for var in BLOMP_ACCESS_KEY BLOMP_SECRET_KEY BLOMP_BUCKET; do
+            if [[ -z "${!var:-}" ]]; then
+              echo "ERROR: Secret '${var}' is empty." >&2
+              exit 1
+            fi
+          done
+
+          # Basic non-secret format diagnostics (length & prefix only, never print secret value)
+          echo "BLOMP_ACCESS_KEY length: ${#BLOMP_ACCESS_KEY}, starts with BLMP: $([[ "${BLOMP_ACCESS_KEY}" == BLMP* ]] && echo yes || echo no)"
+          echo "BLOMP_SECRET_KEY length: ${#BLOMP_SECRET_KEY}"
+          echo "BLOMP_BUCKET length: ${#BLOMP_BUCKET}, contains '@': $([[ "${BLOMP_BUCKET}" == *"@"* ]] && echo yes || echo no), contains '-at-': $([[ "${BLOMP_BUCKET}" == *"-at-"* ]] && echo yes || echo no)"
+
+          RCLONE_CONF="$(mktemp)"
+          TEST_FILE="$(mktemp)"
+          trap 'rm -f "${RCLONE_CONF}" "${TEST_FILE}"' EXIT
+
+          cat > "${RCLONE_CONF}" <<EOF
+          [blomp]
+          type = s3
+          provider = Other
+          access_key_id = ${BLOMP_ACCESS_KEY}
+          secret_access_key = ${BLOMP_SECRET_KEY}
+          region = us-east-1
+          endpoint = https://storage.blomp.com
+          force_path_style = true
+          no_check_bucket = true
+          EOF
+
+          echo "=== 1. Test rclone lsd blomp: ==="
+          rclone --config "${RCLONE_CONF}" lsd blomp: -vv || echo "lsd root failed (can be normal on some Blomp setups)"
+
+          echo "=== 2. Test rclone lsf blomp:\${BLOMP_BUCKET} ==="
+          rclone --config "${RCLONE_CONF}" lsf "blomp:${BLOMP_BUCKET}" -vv || echo "lsf bucket failed"
+
+          TEST_NAME="test_blomp_$(date -u +%Y%m%d_%H%M%S).txt"
+          echo "Blomp S3 upload test $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${TEST_FILE}"
+
+          echo "=== 3. Test rclone copyto with --no-check-bucket (verbose) ==="
+          if ! rclone --config "${RCLONE_CONF}" copyto "${TEST_FILE}" "blomp:${BLOMP_BUCKET}/roms/${TEST_NAME}" -vv --dump responses; then
+            echo "=== 3b. Retrying copyto WITHOUT no_check_bucket (bucket root) ==="
+            sed -i '/^no_check_bucket/d' "${RCLONE_CONF}"
+            rclone --config "${RCLONE_CONF}" copyto "${TEST_FILE}" "blomp:${BLOMP_BUCKET}/${TEST_NAME}" -vv --dump responses
+          fi
+
+          echo "=== 4. Verify uploaded test file ==="
+          rclone --config "${RCLONE_CONF}" ls "blomp:${BLOMP_BUCKET}/roms/${TEST_NAME}" || \
+            rclone --config "${RCLONE_CONF}" ls "blomp:${BLOMP_BUCKET}/${TEST_NAME}"
+
+          echo "=== 5. Clean up test file ==="
+          rclone --config "${RCLONE_CONF}" deletefile "blomp:${BLOMP_BUCKET}/roms/${TEST_NAME}" || \
+            rclone --config "${RCLONE_CONF}" deletefile "blomp:${BLOMP_BUCKET}/${TEST_NAME}" || true
+
+          echo "Blomp S3 test PASSED!"
