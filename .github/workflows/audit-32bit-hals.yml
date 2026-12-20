@@ -51,13 +51,21 @@ jobs:
             -d work -o base.zip "${BASE_URL}"
           ls -lh work/base.zip
 
+          7z x -y work/base.zip -owork/tmp >/dev/null
+          rm -f work/base.zip
+          ls -lh work/tmp/
+          [ -d work/tmp/images ] && ls -lh work/tmp/images/ || true
+
           convert_part() {
             local name="$1"
-            local listing
-            listing="$(7z l -ba work/base.zip)"
-            if grep -qE "[[:space:]]${name}\.new\.dat\.br$" <<<"${listing}"; then
+            if [ -f "work/tmp/${name}.img" ]; then
+              echo "=== [${name}] raw/sparse img ==="
+              mv "work/tmp/${name}.img" "work/imgs/${name}.img"
+            elif [ -f "work/tmp/images/${name}.img" ]; then
+              echo "=== [${name}] images/*.img ==="
+              mv "work/tmp/images/${name}.img" "work/imgs/${name}.img"
+            elif [ -f "work/tmp/${name}.new.dat.br" ] && [ -f "work/tmp/${name}.transfer.list" ]; then
               echo "=== [${name}] brotli sparse dat ==="
-              7z e -y work/base.zip "${name}.new.dat.br" "${name}.transfer.list" -owork/tmp >/dev/null
               brotli -d "work/tmp/${name}.new.dat.br" -o "work/tmp/${name}.new.dat"
               rm -f "work/tmp/${name}.new.dat.br"
               python3 - "work/tmp/${name}.transfer.list" "work/tmp/${name}.new.dat" "work/imgs/${name}.img" <<'PY'
@@ -99,9 +107,47 @@ jobs:
           print(f"Converted {out_path} ({max_blk * BS} bytes)")
           PY
               rm -f "work/tmp/${name}.new.dat" "work/tmp/${name}.transfer.list"
-            elif grep -qE "[[:space:]]${name}\.img$" <<<"${listing}"; then
-              echo "=== [${name}] raw/sparse img ==="
-              7z e -y work/base.zip "${name}.img" -owork/imgs >/dev/null
+            elif [ -f "work/tmp/${name}.new.dat" ] && [ -f "work/tmp/${name}.transfer.list" ]; then
+              echo "=== [${name}] uncompressed sparse dat ==="
+              python3 - "work/tmp/${name}.transfer.list" "work/tmp/${name}.new.dat" "work/imgs/${name}.img" <<'PY'
+          import sys
+          tl_path, dat_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+          BS = 4096
+          def parse_range(raw):
+              nums = [int(x) for x in raw.split(",")]
+              assert nums[0] == len(nums) - 1, f"bad range {raw}"
+              return [(nums[i], nums[i+1]) for i in range(1, nums[0], 2)]
+          cmds, max_blk = [], 0
+          with open(tl_path, "r", encoding="utf-8") as tl:
+              ver = int(tl.readline().strip())
+              total = int(tl.readline().strip())
+              if ver >= 2:
+                  tl.readline(); tl.readline()
+              for line in tl:
+                  parts = line.strip().split(" ")
+                  if parts and parts[0] in ("erase", "new", "zero"):
+                      rng = parse_range(parts[1])
+                      cmds.append((parts[0], rng))
+                      for _, e in rng:
+                          max_blk = max(max_blk, e)
+          max_blk = max(max_blk, total)
+          with open(out_path, "wb") as out, open(dat_path, "rb") as dat:
+              out.truncate(max_blk * BS)
+              for cmd, rng in cmds:
+                  if cmd != "new":
+                      continue
+                  for b, e in rng:
+                      out.seek(b * BS)
+                      rem = (e - b) * BS
+                      while rem > 0:
+                          chunk = dat.read(min(rem, 4 * 1024 * 1024))
+                          if not chunk:
+                              raise EOFError("EOF in new.dat")
+                          out.write(chunk)
+                          rem -= len(chunk)
+          print(f"Converted {out_path} ({max_blk * BS} bytes)")
+          PY
+              rm -f "work/tmp/${name}.new.dat" "work/tmp/${name}.transfer.list"
             else
               echo "ERROR: ${name} not found in base.zip" >&2
               exit 1
@@ -110,7 +156,7 @@ jobs:
 
           convert_part system
           convert_part vendor
-          rm -f work/base.zip
+          rm -rf work/tmp/*
           ls -lh work/imgs/
           sudo mount -o loop,ro work/imgs/system.img work/mnt_sys
           sudo mount -o loop,ro work/imgs/vendor.img work/mnt_ven
