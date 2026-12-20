@@ -1,0 +1,790 @@
+name: Convert 7 EROFS APEXes to EXT4 Patch Zip
+
+on:
+  workflow_dispatch:
+    inputs:
+      donor_path:
+        description: 'Path inside Blomp bucket (e.g. roms/CPH2621_OOS16.zip)'
+        required: false
+        type: string
+        default: 'roms/CPH2621_OOS16.zip'
+      system_free_mib:
+        description: 'Currently free space on /system (MiB) to check delta against'
+        required: false
+        type: string
+        default: '131.5'
+      allow_over_budget:
+        description: 'Build & upload patch zip even if delta exceeds system_free_mib'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: convert-erofs-apex-onclite
+  cancel-in-progress: false
+
+jobs:
+  convert:
+    name: Convert 7 EROFS APEXes -> EXT4 patch zip
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Step 1 - Free runner disk space (>= 25 GB)
+        env:
+          MIN_FREE_GB: '25'
+        run: bash scripts/01_cleanup_runner.sh
+
+      - name: Step 2 - Install tools (erofs-utils, e2fsprogs, avbtool, payload-dumper-go)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            rclone \
+            erofs-utils \
+            e2fsprogs \
+            p7zip-full \
+            unzip \
+            zip \
+            attr \
+            openssl \
+            jq \
+            curl \
+            python3 \
+            ca-certificates
+          sudo apt-get install -y --no-install-recommends apksigner openjdk-17-jre-headless || true
+
+          # Install payload-dumper-go
+          PDG_URL="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" 'https://api.github.com/repos/ssut/payload-dumper-go/releases/latest' \
+            | jq -r '.assets[]?.browser_download_url | select(test("linux_amd64\\.tar\\.gz$"))' | head -n 1)"
+          if [[ -z "${PDG_URL}" ]]; then
+            echo "ERROR: Could not resolve payload-dumper-go URL." >&2
+            exit 1
+          fi
+          mkdir -p /tmp/pdg
+          curl -fsSL "${PDG_URL}" -o /tmp/pdg/pdg.tar.gz
+          tar -xzf /tmp/pdg/pdg.tar.gz -C /tmp/pdg
+          sudo install -m 0755 "$(find /tmp/pdg -type f -name 'payload-dumper-go' | head -n 1)" /usr/local/bin/payload-dumper-go
+          rm -rf /tmp/pdg
+
+          # Fetch official AOSP avbtool.py (fallback to LineageOS mirror)
+          mkdir -p tools
+          if curl -fsSL 'https://android.googlesource.com/platform/external/avb/+/refs/heads/main/avbtool.py?format=TEXT' | base64 -d > tools/avbtool.py; then
+            echo "Fetched avbtool.py from android.googlesource.com"
+          else
+            curl -fsSL 'https://raw.githubusercontent.com/LineageOS/android_external_avb/lineage-23.2/avbtool.py' -o tools/avbtool.py
+            echo "Fetched avbtool.py from LineageOS mirror"
+          fi
+          chmod 0755 tools/avbtool.py
+          python3 tools/avbtool.py version
+
+          echo "=== Tool versions ==="
+          fsck.erofs --help 2>&1 | head -n 25 || true
+          mke2fs -V 2>&1 | head -n 2 || true
+          command -v apksigner keytool || echo "apksigner/keytool not installed (optional)"
+
+      - name: Step 3 - Pull donor & extract ONLY the 7 EROFS .apex files
+        env:
+          BLOMP_ACCESS_KEY: ${{ secrets.BLOMP_ACCESS_KEY }}
+          BLOMP_SECRET_KEY: ${{ secrets.BLOMP_SECRET_KEY }}
+          BLOMP_BUCKET: ${{ secrets.BLOMP_BUCKET }}
+          DONOR_PATH: ${{ inputs.donor_path }}
+        run: |
+          set -euo pipefail
+          for var in BLOMP_ACCESS_KEY BLOMP_SECRET_KEY BLOMP_BUCKET DONOR_PATH; do
+            if [[ -z "${!var:-}" ]]; then
+              echo "ERROR: Required secret/input '${var}' is empty." >&2
+              exit 1
+            fi
+          done
+
+          mkdir -p dl imgs fs orig_apex/system_apex orig_apex/system_ext_apex
+          RCLONE_CONF="$(mktemp)"
+          trap 'rm -f "${RCLONE_CONF}"' EXIT
+          cat > "${RCLONE_CONF}" <<EOF
+          [blomp]
+          type = s3
+          provider = Other
+          access_key_id = ${BLOMP_ACCESS_KEY}
+          secret_access_key = ${BLOMP_SECRET_KEY}
+          region = us-east-1
+          endpoint = https://storage.blomp.com
+          force_path_style = true
+          no_check_bucket = true
+          EOF
+
+          rclone --config "${RCLONE_CONF}" copyto \
+            "blomp:${BLOMP_BUCKET}/${DONOR_PATH#/}" dl/donor.zip \
+            --stats 30s --stats-one-line
+          rm -f "${RCLONE_CONF}"
+
+          7z e -y dl/donor.zip payload.bin -odl >/dev/null
+          rm -f dl/donor.zip
+
+          payload-dumper-go -o imgs -p system,system_ext dl/payload.bin
+          rm -rf dl
+
+          for part in system system_ext; do
+            echo "Extracting ${part}.img..."
+            sudo fsck.erofs --extract="fs/${part}" --force "imgs/${part}.img"
+            rm -f "imgs/${part}.img"
+          done
+          rm -rf imgs
+
+          # Locate system/apex (system-as-root vs flat)
+          if [[ -d fs/system/system/apex ]]; then
+            SYS_APEX_DIR="fs/system/system/apex"
+          elif [[ -d fs/system/apex ]]; then
+            SYS_APEX_DIR="fs/system/apex"
+          else
+            echo "ERROR: Could not locate apex directory in extracted system.img" >&2
+            exit 1
+          fi
+
+          for pkg in \
+            com.android.i18n.apex \
+            com.android.runtime.apex \
+            com.android.virt.apex \
+            com.android.crashrecovery.apex \
+            com.android.profiling.apex; do
+            [[ -f "${SYS_APEX_DIR}/${pkg}" ]] || { echo "ERROR: Missing ${SYS_APEX_DIR}/${pkg}" >&2; exit 1; }
+            sudo cp -f "${SYS_APEX_DIR}/${pkg}" "orig_apex/system_apex/${pkg}"
+          done
+
+          for pkg in \
+            com.android.compos.apex \
+            com.android.vndk.v34.apex; do
+            [[ -f "fs/system_ext/apex/${pkg}" ]] || { echo "ERROR: Missing fs/system_ext/apex/${pkg}" >&2; exit 1; }
+            sudo cp -f "fs/system_ext/apex/${pkg}" "orig_apex/system_ext_apex/${pkg}"
+          done
+
+          sudo chown -R "$(id -u):$(id -g)" orig_apex
+          sudo rm -rf fs
+          ls -lh orig_apex/system_apex orig_apex/system_ext_apex
+          df -h /
+
+      - name: Step 4 - Convert 7 EROFS payloads to tight EXT4, re-sign AVB, align 4K, and check budget
+        id: convert
+        env:
+          SYSTEM_FREE_MIB: ${{ inputs.system_free_mib }}
+          ALLOW_OVER_BUDGET: ${{ inputs.allow_over_budget }}
+        run: |
+          set -euo pipefail
+          mkdir -p out/apex/system_apex out/apex/system_ext_apex keys conv_work
+
+          # Generate a fresh RSA-4096 keypair for AVB hashtree footers + apex_pubkey
+          openssl genrsa -out keys/apex_key.pem 4096 2>/dev/null
+          python3 tools/avbtool.py extract_public_key --key keys/apex_key.pem --output keys/apex_pubkey
+
+          # Optional keystore for APK v1/v2 signing (apexd does not verify APK sig, but clean for PackageManager)
+          HAVE_APKSIGNER=0
+          if command -v apksigner >/dev/null 2>&1 && command -v keytool >/dev/null 2>&1; then
+            keytool -genkeypair -v -keystore keys/apex.jks -storepass android -keypass android \
+              -alias apexkey -keyalg RSA -keysize 4096 -validity 10000 \
+              -dname "CN=onclite-oos16-apex" >/dev/null 2>&1 && HAVE_APKSIGNER=1 || true
+          fi
+          echo "HAVE_APKSIGNER=${HAVE_APKSIGNER}"
+
+          # Check if fsck.erofs supports --preserve-owner / --xattrs (Ubuntu 24.04 erofs-utils)
+          FSCK_HELP="$(fsck.erofs --help 2>&1 || true)"
+          echo "avbtool dynamic_partition_size support:"
+          if python3 tools/avbtool.py add_hashtree_footer --help 2>&1 | grep -q -- '--dynamic_partition_size'; then
+            AVB_DYN=1
+            echo "  YES (--dynamic_partition_size)"
+          else
+            AVB_DYN=0
+            echo "  NO (will compute tight --partition_size)"
+          fi
+
+          # Record conversion metrics JSONL
+          : > conv_work/metrics.jsonl
+
+          convert_one() {
+            local rel_dir="$1"
+            local fname="$2"
+            local pkg="${fname%.apex}"
+            local orig_apex="orig_apex/${rel_dir}/${fname}"
+            local out_apex="out/apex/${rel_dir}/${fname}"
+            local wd="conv_work/${pkg}"
+            rm -rf "${wd}"
+            mkdir -p "${wd}/unzipped" "${wd}/tree"
+
+            echo "============================================================"
+            echo "Converting ${rel_dir}/${fname}"
+            echo "============================================================"
+
+            local orig_apex_sz
+            orig_apex_sz="$(stat -c%s "${orig_apex}")"
+
+            unzip -q -o "${orig_apex}" -d "${wd}/unzipped"
+            local orig_pay="${wd}/unzipped/apex_payload.img"
+            [[ -f "${orig_pay}" ]] || { echo "ERROR: No apex_payload.img in ${orig_apex}" >&2; exit 1; }
+            local orig_pay_sz
+            orig_pay_sz="$(stat -c%s "${orig_pay}")"
+
+            # Verify input payload is actually EROFS (magic 0xe0f5e1e2 LE at offset 1024)
+            python3 - "${orig_pay}" <<'PY'
+          import sys
+          with open(sys.argv[1], "rb") as f:
+              f.seek(1024)
+              m = f.read(4)
+          assert m == b"\xe2\xe1\xf5\xe0", f"Expected EROFS magic, got {m.hex()}"
+          PY
+
+            # Extract EROFS tree as root (preserves owners, modes, symlinks; check xattrs)
+            local fsck_flags=(--extract="${wd}/tree" --force)
+            if printf '%s' "${FSCK_HELP}" | grep -q -- '--preserve'; then
+              fsck_flags+=(--preserve)
+            fi
+            sudo fsck.erofs "${fsck_flags[@]}" "${orig_pay}"
+
+            # Check whether security.selinux xattrs were extracted; backfill safe defaults if empty
+            local xattr_cnt
+            xattr_cnt="$(sudo find "${wd}/tree" -maxdepth 4 -exec getfattr -h --only-values -n security.selinux {} + 2>/dev/null | grep -c . || true)"
+            echo "Extracted security.selinux xattr count (sample depth<=4): ${xattr_cnt}"
+            if [[ "${xattr_cnt}" -eq 0 ]]; then
+              echo "WARNING: No security.selinux xattrs extracted by fsck.erofs; applying default u:object_r:system_file:s0 (+ linker/lib labels)"
+              sudo find "${wd}/tree" -exec setfattr -h -n security.selinux -v "u:object_r:system_file:s0" {} + 2>/dev/null || true
+              if [[ -d "${wd}/tree/lib64" ]]; then
+                sudo find "${wd}/tree/lib64" -type f -exec setfattr -h -n security.selinux -v "u:object_r:system_lib_file:s0" {} + 2>/dev/null || true
+              fi
+              for lk in "${wd}/tree/bin/linker64" "${wd}/tree/bin/linker"; do
+                if [[ -f "${lk}" ]]; then
+                  sudo setfattr -h -n security.selinux -v "u:object_r:system_linker_exec:s0" "${lk}" 2>/dev/null || true
+                fi
+              done
+            else
+              echo "Sample extracted xattrs:"
+              sudo getfattr -h -d -m security.selinux "${wd}/tree" 2>/dev/null | head -n 10 || true
+              sudo find "${wd}/tree" -maxdepth 3 -print0 2>/dev/null | head -z -n 5 | sudo xargs -0 getfattr -h -n security.selinux 2>/dev/null || true
+            fi
+
+            # Show top 10 largest items inside payload tree (especially useful for com.android.virt)
+            echo "Top items inside ${pkg}:"
+            sudo du -sh "${wd}/tree"/* 2>/dev/null | sort -hr | head -n 10 || true
+
+            # Build tight EXT4 payload image (journal-less, -m 0, 4096-byte blocks, matching tzdata6.apex)
+            local tree_kb
+            tree_kb="$(sudo du -sk "${wd}/tree" | awk '{print $1}')"
+            local file_cnt
+            file_cnt="$(sudo find "${wd}/tree" | wc -l)"
+            local init_kb=$(( tree_kb * 2 + 8192 ))
+            local init_blocks=$(( (init_kb + 3) / 4 ))
+            local inode_cnt=$(( file_cnt + 256 ))
+
+            local new_pay="${wd}/new_apex_payload.img"
+            truncate -s "$(( init_blocks * 4096 ))" "${new_pay}"
+            sudo mke2fs -q -t ext4 -b 4096 -m 0 -N "${inode_cnt}" \
+              -O '^has_journal,^resize_inode,ext_attr,dir_index,filetype,extent,sparse_super' \
+              -L "${pkg:0:16}" \
+              -d "${wd}/tree" \
+              "${new_pay}"
+
+            sudo chown "$(id -u):$(id -g)" "${new_pay}"
+            e2fsck -fy "${new_pay}" >/dev/null 2>&1 || e2fsck -fy "${new_pay}"
+            # Shrink strictly to minimal EXT4 size so zero space is wasted on /system
+            resize2fs -M "${new_pay}"
+            e2fsck -fy "${new_pay}" >/dev/null 2>&1 || e2fsck -fy "${new_pay}"
+
+            local ext4_raw_sz
+            ext4_raw_sz="$(stat -c%s "${new_pay}")"
+            echo "EXT4 raw filesystem size: ${ext4_raw_sz} B ($(( ext4_raw_sz / 1024 )) KiB)"
+
+            # Sanity-check root listing & xattr inside the new EXT4 image
+            echo "EXT4 root check:"
+            debugfs -R "ls -l /" "${new_pay}" 2>/dev/null | head -n 12 || true
+            echo "EXT4 xattr check (/):"
+            debugfs -R "ea_get / security.selinux" "${new_pay}" 2>/dev/null || true
+
+            # Add AVB hashtree footer (without FEC to keep footprint minimal) matching keys/apex_pubkey
+            local avb_args=(
+              add_hashtree_footer
+              --do_not_generate_fec
+              --hash_algorithm sha256
+              --image "${new_pay}"
+              --partition_name "${pkg}"
+              --key keys/apex_key.pem
+              --algorithm SHA256_RSA4096
+            )
+            if [[ "${AVB_DYN}" -eq 1 ]]; then
+              avb_args+=(--dynamic_partition_size)
+            else
+              # Compute tight 4K-aligned partition_size large enough for hashtree + vbmeta + footer
+              local part_sz
+              part_sz="$(python3 - "${ext4_raw_sz}" <<'PY'
+          import math, sys
+          raw = int(sys.argv[1])
+          # 1/128 sha256 hashtree + 64 KiB vbmeta/footer/rounding margin
+          est = raw + math.ceil(raw / 128) + 73728
+          est = math.ceil(est / 4096) * 4096
+          print(est)
+          PY
+          )"
+              avb_args+=(--partition_size "${part_sz}")
+            fi
+            python3 tools/avbtool.py "${avb_args[@]}"
+
+            local new_pay_sz
+            new_pay_sz="$(stat -c%s "${new_pay}")"
+            local avb_overhead=$(( new_pay_sz - ext4_raw_sz ))
+            echo "EXT4+AVB payload size: ${new_pay_sz} B (AVB overhead: ${avb_overhead} B)"
+            python3 tools/avbtool.py info_image --image "${new_pay}" | head -n 20
+
+            # Replace apex_payload.img and apex_pubkey inside the .apex zip with exact 4096-byte alignment
+            cp -f "${new_pay}" "${wd}/unzipped/apex_payload.img"
+            cp -f keys/apex_pubkey "${wd}/unzipped/apex_pubkey"
+            rm -rf "${wd}/unzipped/META-INF"
+
+            local unaligned_free="${wd}/unsigned_4k.apex"
+            python3 - "${orig_apex}" "${wd}/unzipped" "${unaligned_free}" <<'PY'
+          import os, struct, sys, zipfile, zlib
+
+          orig_zip, src_dir, dst_zip = sys.argv[1], sys.argv[2], sys.argv[3]
+
+          # Read original compression methods per entry (preserve ct=0 for resources.arsc, assets/NOTICE, etc.)
+          orig_ct = {}
+          with zipfile.ZipFile(orig_zip, "r") as oz:
+              for info in oz.infolist():
+                  orig_ct[info.filename] = info.compress_type
+
+          # Gather files; put apex_payload.img FIRST at exact offset 4096 using Android 0xd935 TLV padding
+          entries = []
+          for dp, _, fns in os.walk(src_dir):
+              for fn in fns:
+                  full = os.path.join(dp, fn)
+                  rel = os.path.relpath(full, src_dir).replace(os.sep, "/")
+                  if rel.startswith("META-INF/"):
+                      continue
+                  entries.append((rel, full))
+          entries.sort(key=lambda x: (0 if x[0] == "apex_payload.img" else 1, x[0]))
+
+          # Write minimal clean ZIP with strict 4096-byte alignment for apex_payload.img
+          cdir = []
+          offset = 0
+          with open(dst_zip, "wb") as out:
+              for rel, full in entries:
+                  raw = open(full, "rb").read()
+                  name_b = rel.encode("utf-8")
+                  crc = zlib.crc32(raw) & 0xFFFFFFFF
+                  ct = 0 if rel in ("apex_payload.img", "resources.arsc") else orig_ct.get(rel, zipfile.ZIP_DEFLATED)
+                  if ct == zipfile.ZIP_DEFLATED:
+                      comp = zlib.compressobj(9, zlib.DEFLATED, -15)
+                      cdata = comp.compress(raw) + comp.flush()
+                  else:
+                      ct = 0
+                      cdata = raw
+
+                  extra = b""
+                  if rel == "apex_payload.img":
+                      base = offset + 30 + len(name_b)
+                      pad = (4096 - (base % 4096)) % 4096
+                      if 0 < pad < 4:
+                          pad += 4096
+                      if pad >= 4:
+                          extra = struct.pack("<HH", 0xD935, pad - 4) + (b"\x00" * (pad - 4))
+                      assert (offset + 30 + len(name_b) + len(extra)) % 4096 == 0
+
+                  lh = struct.pack(
+                      "<IHHHHHIIIHH",
+                      0x04034B50, 20, 0, ct, 0, 0x5421,
+                      crc, len(cdata), len(raw), len(name_b), len(extra),
+                  )
+                  lh_off = offset
+                  out.write(lh)
+                  out.write(name_b)
+                  out.write(extra)
+                  out.write(cdata)
+                  offset += len(lh) + len(name_b) + len(extra) + len(cdata)
+
+                  cdir.append((name_b, ct, crc, len(cdata), len(raw), lh_off))
+
+              cd_start = offset
+              for name_b, ct, crc, csz, usz, lh_off in cdir:
+                  cd = struct.pack(
+                      "<IHHHHHHIIIHHHHHII",
+                      0x02014B50, 20, 20, 0, ct, 0, 0x5421,
+                      crc, csz, usz, len(name_b), 0, 0, 0, 0, 0, lh_off,
+                  )
+                  out.write(cd)
+                  out.write(name_b)
+                  offset += len(cd) + len(name_b)
+              cd_size = offset - cd_start
+              eocd = struct.pack(
+                  "<IHHHHIIH",
+                  0x06054B50, 0, 0, len(cdir), len(cdir), cd_size, cd_start, 0,
+              )
+              out.write(eocd)
+          PY
+
+            # Optionally sign APK v1/v2 with apksigner, keeping 4096-byte alignment verified
+            cp -f "${unaligned_free}" "${out_apex}"
+            local signed_status="unsigned_4k"
+            if [[ "${HAVE_APKSIGNER}" -eq 1 ]]; then
+              local signed_try="${wd}/signed_4k.apex"
+              if apksigner sign --ks keys/apex.jks --ks-pass pass:android --key-pass pass:android \
+                --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled false \
+                --out "${signed_try}" "${unaligned_free}" >/dev/null 2>&1; then
+                if python3 - "${signed_try}" <<'PY'
+          import struct, sys, zipfile
+          p = sys.argv[1]
+          data = open(p, "rb").read()
+          with zipfile.ZipFile(p, "r") as zf:
+              pi = zf.getinfo("apex_payload.img")
+              assert pi.compress_type == 0
+              fnlen, exlen = struct.unpack_from("<HH", data, pi.header_offset + 26)
+              doff = pi.header_offset + 30 + fnlen + exlen
+              assert doff % 4096 == 0, f"unaligned after apksigner: {doff}"
+          PY
+                then
+                  mv -f "${signed_try}" "${out_apex}"
+                  signed_status="apksigner_v1v2_4k"
+                else
+                  echo "WARNING: apksigner broke 4K alignment for ${pkg}; keeping unsigned 4K-aligned zip (apexd skips APK sig)"
+                  rm -f "${signed_try}"
+                fi
+              fi
+            fi
+
+            # Final strict verification of output .apex
+            python3 - "${out_apex}" keys/apex_pubkey <<'PY'
+          import struct, sys, zipfile
+          ap, pk_path = sys.argv[1], sys.argv[2]
+          raw = open(ap, "rb").read()
+          want_pk = open(pk_path, "rb").read()
+          with zipfile.ZipFile(ap, "r") as zf:
+              pi = zf.getinfo("apex_payload.img")
+              assert pi.compress_type == 0, f"compress_type={pi.compress_type}"
+              fnlen, exlen = struct.unpack_from("<HH", raw, pi.header_offset + 26)
+              doff = pi.header_offset + 30 + fnlen + exlen
+              assert doff % 4096 == 0, f"payload offset {doff} not 4096-aligned"
+              pay = zf.read("apex_payload.img")
+              assert struct.unpack_from("<H", pay, 1080)[0] == 0xEF53, "Not EXT4 magic!"
+              assert pay[-64:-60] == b"AVBf", "Missing AVBf footer!"
+              got_pk = zf.read("apex_pubkey")
+              assert got_pk == want_pk, "apex_pubkey mismatch!"
+              print(f"VERIFIED {ap}: data_off={doff} (%4096=0), EXT4=OK, AVBf=OK, pubkey=MATCH")
+          PY
+
+            local out_apex_sz
+            out_apex_sz="$(stat -c%s "${out_apex}")"
+            local delta_sz=$(( out_apex_sz - orig_apex_sz ))
+
+            python3 - "${rel_dir}/${fname}" "${orig_apex_sz}" "${out_apex_sz}" "${orig_pay_sz}" "${ext4_raw_sz}" "${new_pay_sz}" "${avb_overhead}" "${delta_sz}" "${signed_status}" >> conv_work/metrics.jsonl <<'PY'
+          import json, sys
+          print(json.dumps({
+              "apex": sys.argv[1],
+              "orig_apex_b": int(sys.argv[2]),
+              "new_apex_b": int(sys.argv[3]),
+              "orig_pay_b": int(sys.argv[4]),
+              "ext4_raw_b": int(sys.argv[5]),
+              "new_pay_b": int(sys.argv[6]),
+              "avb_overhead_b": int(sys.argv[7]),
+              "delta_b": int(sys.argv[8]),
+              "sign_mode": sys.argv[9],
+          }))
+          PY
+
+            sudo rm -rf "${wd}"
+          }
+
+          for pkg in \
+            com.android.i18n.apex \
+            com.android.runtime.apex \
+            com.android.virt.apex \
+            com.android.crashrecovery.apex \
+            com.android.profiling.apex; do
+            convert_one system_apex "${pkg}"
+          done
+
+          for pkg in \
+            com.android.compos.apex \
+            com.android.vndk.v34.apex; do
+            convert_one system_ext_apex "${pkg}"
+          done
+
+          # Generate detailed size comparison table and check free space budget
+          python3 - conv_work/metrics.jsonl "${SYSTEM_FREE_MIB}" "${ALLOW_OVER_BUDGET}" out/APEX_PATCH_REPORT.txt <<'PY'
+          import json, sys
+          metrics_path, free_mib_s, allow_over_s, report_path = sys.argv[1:5]
+          free_mib = float(free_mib_s)
+          allow_over = allow_over_s.lower() == "true"
+
+          rows = [json.loads(l) for l in open(metrics_path) if l.strip()]
+          mib = 1024 * 1024
+
+          lines = []
+          lines.append("=== EROFS -> EXT4 APEX Conversion Report (CPH2621 -> onclite) ===")
+          lines.append(f"{'APEX':46s} {'Orig(MiB)':>9s} {'New(MiB)':>9s} {'Delta(MiB)':>10s} {'AVB(KiB)':>8s} {'Mode'}")
+          lines.append("-" * 108)
+          tot_orig = tot_new = tot_delta = 0
+          max_single = 0
+          for r in rows:
+              tot_orig += r["orig_apex_b"]
+              tot_new += r["new_apex_b"]
+              tot_delta += r["delta_b"]
+              max_single = max(max_single, r["new_apex_b"])
+              lines.append(
+                  f"{r['apex']:46s} {r['orig_apex_b']/mib:9.2f} {r['new_apex_b']/mib:9.2f} "
+                  f"{r['delta_b']/mib:+10.2f} {r['avb_overhead_b']/1024:8.1f} {r['sign_mode']}"
+              )
+          lines.append("-" * 108)
+          delta_mib = tot_delta / mib
+          rem_mib = free_mib - delta_mib
+          lines.append(
+              f"{'TOTAL (7 APEXes)':46s} {tot_orig/mib:9.2f} {tot_new/mib:9.2f} {delta_mib:+10.2f}"
+          )
+          lines.append(f"Total orig bytes : {tot_orig}")
+          lines.append(f"Total new bytes  : {tot_new}")
+          lines.append(f"Total delta bytes: {tot_delta:+d} ({delta_mib:+.2f} MiB)")
+          lines.append(f"Max single APEX  : {max_single} B ({max_single/mib:.2f} MiB)")
+          lines.append(f"Current /system free space : {free_mib:.2f} MiB")
+          lines.append(f"Projected free after patch : {rem_mib:.2f} MiB")
+
+          fits = rem_mib >= 0.0
+          comfortable = rem_mib >= 10.0
+          lines.append(f"Budget status: {'PASS (comfortable >=10 MiB left)' if comfortable else ('TIGHT (fits but <10 MiB left)' if fits else 'OVER BUDGET (EXCEEDS FREE SPACE)')}")
+
+          txt = "\n".join(lines) + "\n"
+          open(report_path, "w").write(txt)
+          print(txt)
+
+          with open("/tmp/budget_meta.env", "w") as ef:
+              ef.write(f"DELTA_MIB={delta_mib:.2f}\n")
+              ef.write(f"REM_MIB={rem_mib:.2f}\n")
+              ef.write(f"MAX_SINGLE_B={max_single}\n")
+              ef.write(f"TOT_NEW_B={tot_new}\n")
+              ef.write(f"TOT_DELTA_B={tot_delta}\n")
+              ef.write(f"FITS={'true' if fits else 'false'}\n")
+
+          if not fits and not allow_over:
+              print("ERROR: Converted EXT4 APEX delta exceeds /system free space!", file=sys.stderr)
+              sys.exit(2)
+          PY
+
+          cat /tmp/budget_meta.env >> "${GITHUB_ENV}"
+          rm -rf keys orig_apex conv_work tools
+
+      - name: Step 5 - Upload report if budget check failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-patch-report-failed
+          path: out/APEX_PATCH_REPORT.txt
+          if-no-files-found: ignore
+
+      - name: Step 6 - Package OrangeFox/TWRP flashable patch zip
+        run: |
+          set -euo pipefail
+          STAGE="patch_stage"
+          rm -rf "${STAGE}"
+          mkdir -p "${STAGE}/META-INF/com/google/android" "${STAGE}/apex/system_apex" "${STAGE}/apex/system_ext_apex"
+
+          cp -f out/apex/system_apex/*.apex "${STAGE}/apex/system_apex/"
+          cp -f out/apex/system_ext_apex/*.apex "${STAGE}/apex/system_ext_apex/"
+          cp -f out/APEX_PATCH_REPORT.txt "${STAGE}/"
+
+          cat > "${STAGE}/META-INF/com/google/android/updater-script" <<'EOF'
+          #MAGISK
+          EOF
+
+          cat > "${STAGE}/META-INF/com/google/android/update-binary" <<'EOF'
+          #!/sbin/sh
+          # OrangeFox / TWRP patcher: replace 7 EROFS APEXes with EXT4 APEXes on Redmi Y3 (onclite)
+          OUTFD="$2"
+          ZIPFILE="$3"
+
+          ui_print() {
+            echo "ui_print $1" > "/proc/self/fd/${OUTFD}"
+            echo "ui_print" > "/proc/self/fd/${OUTFD}"
+          }
+
+          abort() {
+            ui_print "ERROR: $1"
+            cleanup_mount
+            exit 1
+          }
+
+          MOUNTED_BY_US=0
+          WAS_RO=0
+          MNT=""
+
+          cleanup_mount() {
+            sync
+            if [ "${MOUNTED_BY_US}" = "1" ] && [ -n "${MNT}" ]; then
+              umount "${MNT}" >/dev/null 2>&1 || true
+            elif [ "${WAS_RO}" = "1" ] && [ -n "${MNT}" ]; then
+              mount -o remount,ro "${MNT}" >/dev/null 2>&1 || true
+            fi
+          }
+
+          ui_print "========================================"
+          ui_print " OOS16 CPH2621 EXT4 APEX Patch (onclite)"
+          ui_print " Replaces 7 EROFS APEXes -> EXT4"
+          ui_print "========================================"
+
+          DEV="$(getprop ro.product.device 2>/dev/null || true)"
+          [ -z "${DEV}" ] && DEV="$(getprop ro.build.product 2>/dev/null || true)"
+          [ -z "${DEV}" ] && DEV="$(getprop ro.product.vendor.device 2>/dev/null || true)"
+          ui_print "Detected device: ${DEV:-unknown}"
+          case "${DEV}" in
+            onclite|onc) ;;
+            *) abort "Unsupported device '${DEV}'. Expected 'onclite' or 'onc'." ;;
+          esac
+
+          BY_NAME="/dev/block/bootdevice/by-name"
+          [ -d "${BY_NAME}" ] || BY_NAME="/dev/block/platform/soc/7824900.sdhci/by-name"
+          SYS_DEV="${BY_NAME}/system"
+          [ -e "${SYS_DEV}" ] || abort "Missing system block device: ${SYS_DEV}"
+          SYS_REAL="$(readlink -f "${SYS_DEV}" 2>/dev/null || echo "${SYS_DEV}")"
+          ui_print "System block device: ${SYS_DEV} -> ${SYS_REAL}"
+
+          # Check if system is already mounted (/system_root or /system)
+          MNT="$(awk -v d="${SYS_DEV}" -v r="${SYS_REAL}" '$1 == d || $1 == r {print $2; exit}' /proc/mounts 2>/dev/null || true)"
+          if [ -z "${MNT}" ]; then
+            for cand in /system_root /system; do
+              if [ -d "${cand}/system/apex" ] || [ -d "${cand}/apex" ]; then
+                if grep -q " ${cand} " /proc/mounts 2>/dev/null; then
+                  MNT="${cand}"
+                  break
+                fi
+              fi
+            done
+          fi
+
+          if [ -n "${MNT}" ]; then
+            ui_print "System already mounted at ${MNT}"
+            OPTS="$(awk -v m="${MNT}" '$2 == m {print $4; exit}' /proc/mounts 2>/dev/null || true)"
+            case ",${OPTS}," in
+              *,ro,*)
+                WAS_RO=1
+                ui_print "Remounting ${MNT} read-write..."
+                mount -o remount,rw "${MNT}" || abort "Failed to remount ${MNT} rw"
+                ;;
+            esac
+          else
+            MNT="/tmp/oos_sys"
+            mkdir -p "${MNT}"
+            ui_print "Mounting ${SYS_DEV} rw at ${MNT}..."
+            mount -t ext4 -o rw "${SYS_DEV}" "${MNT}" || abort "Failed to mount ${SYS_DEV} at ${MNT}"
+            MOUNTED_BY_US=1
+          fi
+
+          # Handle system-as-root cleanly
+          if [ -d "${MNT}/system/apex" ]; then
+            SYS_ROOT="${MNT}/system"
+          elif [ -d "${MNT}/apex" ]; then
+            SYS_ROOT="${MNT}"
+          else
+            abort "Could not find apex/ inside ${MNT} (checked ${MNT}/system/apex and ${MNT}/apex)"
+          fi
+          [ -d "${SYS_ROOT}/system_ext/apex" ] || abort "Missing directory: ${SYS_ROOT}/system_ext/apex"
+          ui_print "Resolved Android /system root: ${SYS_ROOT}"
+
+          FREE_KB_BEFORE="$(df -Pk "${MNT}" | awk 'NR==2 {print $4}')"
+          ui_print "Free space BEFORE: $((FREE_KB_BEFORE / 1024)) MiB (${FREE_KB_BEFORE} KiB)"
+
+          set_ctx() {
+            f="$1"
+            chown 0:0 "${f}" || abort "chown failed on ${f}"
+            chmod 0644 "${f}" || abort "chmod failed on ${f}"
+            if ! chcon u:object_r:system_file:s0 "${f}" >/dev/null 2>&1; then
+              if command -v setfattr >/dev/null 2>&1; then
+                setfattr -n security.selinux -v u:object_r:system_file:s0 "${f}" || abort "Failed to set SELinux xattr on ${f}"
+              else
+                abort "Neither chcon nor setfattr succeeded on ${f}"
+              fi
+            fi
+          }
+
+          install_apex() {
+            zip_entry="$1"
+            dest="$2"
+            [ -f "${dest}" ] || abort "Expected existing target missing: ${dest}"
+            old_kb=$(( ($(wc -c < "${dest}") + 1023) / 1024 ))
+            free_kb="$(df -Pk "${MNT}" | awk 'NR==2 {print $4}')"
+            new_kb="$(unzip -l "${ZIPFILE}" "${zip_entry}" | awk -v e="${zip_entry}" '$NF == e {print int(($1 + 1023) / 1024); exit}')"
+            [ -n "${new_kb}" ] && [ "${new_kb}" -gt 0 ] || abort "Missing zip entry ${zip_entry}"
+
+            # Atomic temp replace if enough free space; otherwise unlink old first to avoid 2x peak usage
+            if [ "${free_kb}" -gt $((new_kb + 16384)) ]; then
+              tmp="${dest}.ext4tmp"
+              rm -f "${tmp}"
+              unzip -p "${ZIPFILE}" "${zip_entry}" > "${tmp}" || abort "Unzip failed for ${zip_entry}"
+              got_sz="$(wc -c < "${tmp}")"
+              [ "${got_sz}" -gt 65536 ] || { rm -f "${tmp}"; abort "Extracted file too small: ${tmp} (${got_sz} B)"; }
+              set_ctx "${tmp}"
+              mv -f "${tmp}" "${dest}" || abort "mv failed for ${dest}"
+            else
+              ui_print "Tight space (free=${free_kb}K, new=${new_kb}K); replacing in-place..."
+              need_net=$((new_kb - old_kb + 4096))
+              if [ "${need_net}" -gt 0 ] && [ "${free_kb}" -lt "${need_net}" ]; then
+                abort "Insufficient space for ${dest}: free=${free_kb}K need_net=${need_net}K"
+              fi
+              rm -f "${dest}"
+              unzip -p "${ZIPFILE}" "${zip_entry}" > "${dest}" || abort "Unzip failed for ${zip_entry}"
+              got_sz="$(wc -c < "${dest}")"
+              [ "${got_sz}" -gt 65536 ] || abort "Extracted file too small: ${dest} (${got_sz} B)"
+              set_ctx "${dest}"
+            fi
+
+            ui_print "OK: ${dest} (${got_sz} B)"
+            lbl="$(ls -lZ "${dest}" 2>/dev/null || ls -l "${dest}")"
+            ui_print "    ${lbl}"
+          }
+
+          for pkg in \
+            com.android.i18n.apex \
+            com.android.runtime.apex \
+            com.android.virt.apex \
+            com.android.crashrecovery.apex \
+            com.android.profiling.apex; do
+            install_apex "apex/system_apex/${pkg}" "${SYS_ROOT}/apex/${pkg}"
+          done
+
+          for pkg in \
+            com.android.compos.apex \
+            com.android.vndk.v34.apex; do
+            install_apex "apex/system_ext_apex/${pkg}" "${SYS_ROOT}/system_ext/apex/${pkg}"
+          done
+
+          FREE_KB_AFTER="$(df -Pk "${MNT}" | awk 'NR==2 {print $4}')"
+          ui_print "Free space AFTER : $((FREE_KB_AFTER / 1024)) MiB (${FREE_KB_AFTER} KiB)"
+
+          cleanup_mount
+          ui_print "========================================"
+          ui_print " DONE! All 7 APEXes converted to EXT4."
+          ui_print " Reboot System to test boot."
+          ui_print "========================================"
+          exit 0
+          EOF
+          chmod 0755 "${STAGE}/META-INF/com/google/android/update-binary"
+
+          # Validate POSIX sh syntax of update-binary
+          sh -n "${STAGE}/META-INF/com/google/android/update-binary"
+
+          ZIP_NAME="OOS16_CPH2621_onclite_EXT4_APEX_patch.zip"
+          (cd "${STAGE}" && zip -0 -r "../out/${ZIP_NAME}" .)
+          (cd out && sha256sum "${ZIP_NAME}" APEX_PATCH_REPORT.txt > SHA256SUMS.txt)
+          ls -lh out/"${ZIP_NAME}"
+          echo "=== SHA256SUMS.txt ==="
+          cat out/SHA256SUMS.txt
+          rm -rf "${STAGE}"
+
+      - name: Step 7 - Upload flashable patch zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oos16-ext4-apex-patch
+          path: |
+            out/OOS16_CPH2621_onclite_EXT4_APEX_patch.zip
+            out/APEX_PATCH_REPORT.txt
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
