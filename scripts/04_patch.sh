@@ -135,7 +135,7 @@ on post-fs-data
     setprop ro.sf.lcd_density 320
     setprop persist.sys.oplus.aod.enable 0
     setprop persist.sys.sf.disable_blurs true
-    setprop persist.sys.oplus.blur.enable 0
+    setprop persist.sys.oplus.systemui.dynamic_blur 0
 EOF
   log_report "Wrote init debug hook: ${INIT_DEST#"${DONOR_FS_DIR}/"}/99_onclite_debug.rc"
 fi

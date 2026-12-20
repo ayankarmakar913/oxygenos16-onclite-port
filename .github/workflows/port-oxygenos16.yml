@@ -26,10 +26,10 @@ on:
         description: 'Filesystem format for repacked dynamic/system partitions'
         required: false
         type: choice
-        default: 'erofs'
+        default: 'ext4'
         options:
-          - erofs
           - ext4
+          - erofs
       erofs_algo:
         description: 'EROFS compression algorithm (lz4hc,12 / lz4hc,9 / lzma)'
         required: false
@@ -252,6 +252,7 @@ jobs:
           UPLOAD_TARGET: ${{ inputs.upload_target }}
           REPACK_FS: ${{ inputs.repack_fs }}
           EROFS_ALGO: ${{ inputs.erofs_algo }}
+          SYSTEM_LIMIT_MB: '5120'
         run: |
           set -euo pipefail
           DONOR_BASE="$(basename "${DONOR_PATH}")"

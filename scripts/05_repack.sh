@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# 05_repack.sh — Repack the merged A-only system/ tree into a single system.img (EROFS lz4hc,12
-# or ext4), bundle untouched/boot-patched LineageOS 23.2 onclite hardware images (vendor, boot,
-# dtbo, vbmeta — NO firmware/modem/bootloader), and produce a TWRP/OrangeFox-flashable zip.
+# 05_repack.sh — Repack the merged A-only system/ tree into a single system.img (tight ext4
+# with -m 0 for 5 GB repartitioned /system, or EROFS lz4hc,12), verify root symlinks,
+# patch vendor/etc/fstab.qcom to remove avb, check/patch vbmeta.img AVB0 flags=3, and build
+# a TWRP/OrangeFox-flashable zip (zip -0 direct stream, NO firmware/modem/bootloader).
 set -euo pipefail
 
 if [[ $# -lt 3 ]]; then
@@ -19,7 +20,9 @@ fi
 
 DONOR_TAG="${DONOR_TAG:-CPH2621}"
 EROFS_ALGO="${EROFS_ALGO:-lz4hc,12}"
-SYSTEM_LIMIT_MB="${SYSTEM_LIMIT_MB:-3584}"
+SYSTEM_LIMIT_MB="${SYSTEM_LIMIT_MB:-5120}"
+DECIMAL_5GB_BYTES=5000000000
+BINARY_5GIB_BYTES=5368709120
 
 DONOR_FS_DIR="${WORK_DIR}/donor_fs"
 SYS_ROOT="${DONOR_FS_DIR}/system"
@@ -50,6 +53,37 @@ if [[ -n "${REMAINING_EXTRA}" ]]; then
   echo "ERROR: Unmerged donor partitions still present in donor_fs/: ${REMAINING_EXTRA}" >&2
   exit 1
 fi
+
+# Pre-pack Safety Check 1: Root symlink sanity check
+REQUIRED_SYMLINKS=(
+  system_ext
+  product
+  my_product
+  my_stock
+  my_region
+  my_bigball
+  my_carrier
+  my_engineering
+  my_heytap
+  my_manifest
+)
+
+log_size "=== Root symlink sanity check (${SYS_ROOT}) ==="
+ls -la "${SYS_ROOT}" | tee -a "${SIZE_REPORT}"
+for sym in "${REQUIRED_SYMLINKS[@]}"; do
+  sym_path="${SYS_ROOT}/${sym}"
+  expected_target="/system/${sym}"
+  if [[ ! -L "${sym_path}" ]]; then
+    echo "ERROR: /${sym} is NOT a symlink at ${sym_path} (possible leftover directory blocking it)!" >&2
+    exit 1
+  fi
+  actual_target="$(readlink "${sym_path}")"
+  if [[ "${actual_target}" != "${expected_target}" ]]; then
+    echo "ERROR: /${sym} points to '${actual_target}', expected '${expected_target}'!" >&2
+    exit 1
+  fi
+  log_size "  [OK] /${sym} -> ${actual_target}"
+done
 
 # Select strongest supported EROFS compressor cleanly
 choose_erofs_algo() {
@@ -92,12 +126,10 @@ if [[ "${FS_TYPE}" == "erofs" ]]; then
   echo "Selected EROFS compression: -z ${ACTIVE_ER_ALGO}"
 
   ER_ARGS=(-z "${ACTIVE_ER_ALGO}" -L "system")
-  # Force root ownership inside image (avoid runner uid/gid 1001:1001)
   ER_HELP="$(mkfs.erofs --help 2>&1 || true)"
   if grep -q -- '--all-root' <<<"${ER_HELP}"; then
     ER_ARGS+=(--all-root)
   fi
-  # Apply merged SELinux file_contexts so /system, /system_ext, /product, /my_* keep valid labels
   if [[ -s "${MERGED_FC}" ]] && grep -q -- '--file-contexts' <<<"${ER_HELP}"; then
     echo "Applying SELinux file_contexts: ${MERGED_FC}"
     ER_ARGS+=(--file-contexts="${MERGED_FC}")
@@ -108,58 +140,84 @@ if [[ "${FS_TYPE}" == "erofs" ]]; then
   echo "[repack:erofs] Building merged system.img (${ER_ARGS[*]})..."
   mkfs.erofs "${ER_ARGS[@]}" "${SYS_IMG}" "${SYS_ROOT}" >/dev/null
 elif [[ "${FS_TYPE}" == "ext4" ]]; then
-  used_mb="$(du -sm "${SYS_ROOT}" | awk '{print $1}')"
-  size_mb=$(( used_mb + used_mb / 7 + 64 ))
-  echo "[repack:ext4] Building merged system.img: used=${used_mb} MB, image=${size_mb} MB"
+  # Ensure root ownership inside merged ext4 image (avoid runner uid/gid 1001:1001)
+  echo "[repack:ext4] Setting root:root ownership on merged system/ tree..."
+  sudo chown -Rh 0:0 "${SYS_ROOT}"
+
+  # Tight safe headroom: ~5.5% over actual used MiB + 0% reserved blocks (-m 0)
+  used_mb="$(sudo du -sm "${SYS_ROOT}" | awk '{print $1}')"
+  size_mb=$(( (used_mb * 1055 + 999) / 1000 ))
+  # Guard minimum headroom for ext4 journal + inode table
+  min_mb=$(( used_mb + 224 ))
+  (( size_mb < min_mb )) && size_mb="${min_mb}"
+
+  echo "[repack:ext4] Building merged system.img: used=${used_mb} MiB, target=${size_mb} MiB (-m 0, ~5.5% headroom)"
+  rm -f "${SYS_IMG}"
   truncate -s "${size_mb}M" "${SYS_IMG}"
-  mkfs.ext4 -q -F -L "system" -d "${SYS_ROOT}" "${SYS_IMG}"
-  e2fsck -fy "${SYS_IMG}" >/dev/null || true
+  if ! sudo mkfs.ext4 -q -F -m 0 -L "system" -d "${SYS_ROOT}" "${SYS_IMG}"; then
+    echo "[repack:ext4] Retrying with +96 MiB headroom..."
+    size_mb=$(( size_mb + 96 ))
+    rm -f "${SYS_IMG}"
+    truncate -s "${size_mb}M" "${SYS_IMG}"
+    sudo mkfs.ext4 -q -F -m 0 -L "system" -d "${SYS_ROOT}" "${SYS_IMG}"
+  fi
+  sudo chown "$(id -u):$(id -g)" "${SYS_IMG}"
+  echo "[repack:ext4] Running e2fsck -fy..."
+  e2fsck -fy "${SYS_IMG}" || true
 else
   echo "ERROR: Unsupported repack filesystem '${FS_TYPE}' (use ext4 or erofs)." >&2
   exit 1
 fi
 
 # Delete merged donor tree right after creating system.img to minimize runner disk usage
-rm -rf "${SYS_ROOT}"
+sudo rm -rf "${SYS_ROOT}"
 df -h /
 
 SYS_BYTES="$(stat -c%s "${SYS_IMG}")"
-SYS_MB=$(( (SYS_BYTES + 1048575) / 1048576 ))
+SYS_MIB=$(( (SYS_BYTES + 1048575) / 1048576 ))
 
-# Build size breakdown summary
+# Build size breakdown summary against BOTH 5 GB decimal and 5 GiB binary limits
 SUM_BEFORE="$(awk -F'\t' '{s+=$2} END {print s+0}' "${BEFORE_TSV}" 2>/dev/null || echo 0)"
 SUM_AFTER="$(awk -F'\t' '{s+=$2} END {print s+0}' "${AFTER_TSV}" 2>/dev/null || echo 0)"
 FREED_MB=$(( SUM_BEFORE - SUM_AFTER ))
-DELTA_MB=$(( SYS_MB - SYSTEM_LIMIT_MB ))
+DEC_DELTA_BYTES=$(( SYS_BYTES - DECIMAL_5GB_BYTES ))
+BIN_DELTA_BYTES=$(( SYS_BYTES - BINARY_5GIB_BYTES ))
 
+log_size ""
 log_size "=== MERGED SINGLE A-ONLY SYSTEM.IMG SIZE REPORT ==="
 log_size "Filesystem: ${FS_TYPE}${ACTIVE_ER_ALGO:+ (-z ${ACTIVE_ER_ALGO})}"
-log_size "Donor uncompressed BEFORE debloat: ${SUM_BEFORE} MB ($(awk -v m="${SUM_BEFORE}" 'BEGIN {printf "%.2f", m/1024}') GB)"
-log_size "Donor uncompressed AFTER debloat:  ${SUM_AFTER} MB ($(awk -v m="${SUM_AFTER}" 'BEGIN {printf "%.2f", m/1024}') GB)"
-log_size "Total freed by debloating:           ${FREED_MB} MB ($(awk -v m="${FREED_MB}" 'BEGIN {printf "%.2f", m/1024}') GB)"
-log_size "Merged system.img size:              ${SYS_MB} MB (${SYS_BYTES} bytes / $(awk -v m="${SYS_MB}" 'BEGIN {printf "%.2f", m/1024}') GB)"
-log_size "Target system partition limit:       ${SYSTEM_LIMIT_MB} MB ($(awk -v m="${SYSTEM_LIMIT_MB}" 'BEGIN {printf "%.2f", m/1024}') GB)"
+log_size "Donor uncompressed BEFORE debloat: ${SUM_BEFORE} MiB ($(awk -v m="${SUM_BEFORE}" 'BEGIN {printf "%.2f", m/1024}') GiB)"
+log_size "Donor uncompressed AFTER debloat:  ${SUM_AFTER} MiB ($(awk -v m="${SUM_AFTER}" 'BEGIN {printf "%.2f", m/1024}') GiB)"
+log_size "Total freed by debloating:           ${FREED_MB} MiB ($(awk -v m="${FREED_MB}" 'BEGIN {printf "%.2f", m/1024}') GiB)"
+log_size "Merged system.img exact size:        ${SYS_BYTES} bytes (${SYS_MIB} MiB / $(awk -v b="${SYS_BYTES}" 'BEGIN {printf "%.2f", b/1073741824}') GiB / $(awk -v b="${SYS_BYTES}" 'BEGIN {printf "%.2f", b/1000000000}') GB)"
 
-if (( DELTA_MB <= 0 )); then
-  log_size "VERDICT: FITS inside ${SYSTEM_LIMIT_MB} MB with $((-DELTA_MB)) MB headroom."
+if (( SYS_BYTES <= DECIMAL_5GB_BYTES )); then
+  log_size "vs Decimal 5 GB (4,768 MiB / 5,000,000,000 B): FITS with $(( (-DEC_DELTA_BYTES) / 1048576 )) MiB headroom."
 else
-  log_size "VERDICT: OVER LIMIT by ${DELTA_MB} MB! Aborting flashable zip build."
+  log_size "WARNING: EXCEEDS Decimal 5 GB (4,768 MiB / 5,000,000,000 B) by $(( (DEC_DELTA_BYTES + 1048575) / 1048576 )) MiB!"
+fi
+
+if (( SYS_BYTES <= BINARY_5GIB_BYTES && SYS_MIB <= SYSTEM_LIMIT_MB )); then
+  log_size "vs Binary 5 GiB (5,120 MiB / 5,368,709,120 B): FITS with $(( (-BIN_DELTA_BYTES) / 1048576 )) MiB headroom."
+else
+  log_size "ERROR: OVER Binary 5 GiB (${SYSTEM_LIMIT_MB} MiB) limit! Aborting build."
   exit 1
 fi
 
-# Patch vendor/etc/fstab.qcom /system line to erofs (ro, wait,first_stage_mount, no avb) when FS_TYPE=erofs
-if [[ "${FS_TYPE}" == "erofs" && -f "${BASE_IMG_DIR}/vendor.img" ]]; then
-  echo "=== Patching vendor/etc/fstab.qcom for EROFS /system (preserving inode & SELinux xattr) ==="
+# Patch vendor/etc/fstab.qcom /system line (remove avb for BOTH ext4 and erofs; keep cache/data f2fs intact)
+if [[ -f "${BASE_IMG_DIR}/vendor.img" ]]; then
+  echo ""
+  echo "=== Patching vendor/etc/fstab.qcom (target=${FS_TYPE}, remove avb, preserve inode & SELinux xattr) ==="
   ven_mnt="$(mktemp -d)"
   if sudo mount -o loop,rw "${BASE_IMG_DIR}/vendor.img" "${ven_mnt}"; then
     ven_fstab="${ven_mnt}/etc/fstab.qcom"
     if [[ -f "${ven_fstab}" ]]; then
-      echo "--- vendor/etc/fstab.qcom /system BEFORE ---"
-      sudo grep -E '[[:space:]]/system[[:space:]]' "${ven_fstab}" || true
-      sudo python3 - "${ven_fstab}" <<'PY'
+      echo "--- vendor/etc/fstab.qcom BEFORE (/system, /cache, /data) ---"
+      sudo grep -E '[[:space:]]/(system|cache|data)[[:space:]]' "${ven_fstab}" || true
+      sudo python3 - "${ven_fstab}" "${FS_TYPE}" <<'PY'
 import sys
 
-path = sys.argv[1]
+path, target_fs = sys.argv[1], sys.argv[2]
 with open(path, "r", encoding="utf-8") as f:
     content = f.read()
 
@@ -172,12 +230,18 @@ for line in content.splitlines(keepends=True):
         if len(parts) >= 5 and parts[1] == "/system":
             src, mnt, _fstype, _opts, flags = parts[0], parts[1], parts[2], parts[3], parts[4]
             extra = " ".join(parts[5:])
+            if target_fs == "erofs":
+                new_fs = "erofs"
+                new_opts = "ro"
+            else:
+                new_fs = "ext4"
+                new_opts = "ro,barrier=1,discard"
             flag_list = [x for x in flags.split(",") if x and x != "avb" and not x.startswith("avb=")]
             for req in ("wait", "first_stage_mount"):
                 if req not in flag_list:
                     flag_list.append(req)
             nl = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
-            new_line = f"{src:<34} {mnt:<27} {'erofs':<8} {'ro':<88} {','.join(flag_list)}"
+            new_line = f"{src:<34} {mnt:<27} {new_fs:<8} {new_opts:<88} {','.join(flag_list)}"
             if extra:
                 new_line += " " + extra
             new_line += nl
@@ -195,21 +259,27 @@ if changed:
         f.truncate()
 print("vendor_fstab_patch:", "CHANGED" if changed else "UNCHANGED")
 PY
-      echo "--- vendor/etc/fstab.qcom /system AFTER ---"
+      echo "--- vendor/etc/fstab.qcom AFTER (/system, /cache, /data) ---"
+      sudo grep -E '[[:space:]]/(system|cache|data)[[:space:]]' "${ven_fstab}" || true
       v_after="$(sudo grep -E '[[:space:]]/system[[:space:]]' "${ven_fstab}" | head -n 1 || true)"
-      echo "${v_after}"
-      if ! printf '%s' "${v_after}" | grep -qE '[[:space:]]erofs[[:space:]]+ro[[:space:]]'; then
-        sudo umount "${ven_mnt}"
-        rmdir "${ven_mnt}"
-        echo "ERROR: vendor/etc/fstab.qcom /system line failed erofs ro verification!" >&2
-        exit 1
-      fi
       if printf '%s' "${v_after}" | grep -qE '(^|,)avb(,|$|=)'; then
-        sudo umount "${ven_mnt}"
-        rmdir "${ven_mnt}"
+        sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"
         echo "ERROR: vendor/etc/fstab.qcom /system line still contains avb!" >&2
         exit 1
       fi
+      if [[ "${FS_TYPE}" == "erofs" ]]; then
+        printf '%s' "${v_after}" | grep -qE '[[:space:]]erofs[[:space:]]+ro[[:space:]]' || { sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"; echo "ERROR: vendor fstab not erofs ro!" >&2; exit 1; }
+      else
+        printf '%s' "${v_after}" | grep -qE '[[:space:]]ext4[[:space:]]+ro,barrier=1,discard[[:space:]]' || { sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"; echo "ERROR: vendor fstab not ext4 ro,barrier=1,discard!" >&2; exit 1; }
+      fi
+      for mp in cache data; do
+        mline="$(sudo grep -E "[[:space:]]/${mp}[[:space:]]" "${ven_fstab}" | head -n 1 || true)"
+        if [[ -n "${mline}" ]] && ! printf '%s' "${mline}" | grep -qE '[[:space:]]f2fs[[:space:]]'; then
+          sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"
+          echo "ERROR: vendor/etc/fstab.qcom /${mp} is no longer f2fs!" >&2
+          exit 1
+        fi
+      done
     else
       echo "WARNING: vendor/etc/fstab.qcom not found in vendor.img!" >&2
     fi
@@ -222,6 +292,43 @@ PY
     echo "ERROR: Could not loop-mount vendor.img rw to patch etc/fstab.qcom!" >&2
     exit 1
   fi
+fi
+
+# Pre-pack Safety Check 2: Inspect/patch base vbmeta.img AVB0 flags -> 3 (verity + verification disabled)
+if [[ -f "${BASE_IMG_DIR}/vbmeta.img" ]]; then
+  echo ""
+  echo "=== Checking vbmeta.img AVB0 header & flags ==="
+  python3 - "${BASE_IMG_DIR}/vbmeta.img" <<'PY' | tee -a "${SIZE_REPORT}"
+import struct, sys
+
+path = sys.argv[1]
+with open(path, "rb") as f:
+    data = bytearray(f.read())
+
+if len(data) < 256 or data[:4] != b"AVB0":
+    print(f"WARNING: vbmeta.img does not have standard AVB0 magic (len={len(data)}, magic={data[:4]!r})")
+    sys.exit(0)
+
+major, minor = struct.unpack_from(">II", data, 4)
+auth_sz, aux_sz = struct.unpack_from(">QQ", data, 12)
+algo_type = struct.unpack_from(">I", data, 28)[0]
+flags_before = struct.unpack_from(">I", data, 120)[0]
+print(f"vbmeta AVB0 v{major}.{minor}, auth_sz={auth_sz}, aux_sz={aux_sz}, algo_type={algo_type}")
+print(f"vbmeta flags BEFORE: {flags_before} (0x{flags_before:x})")
+
+if flags_before != 3:
+    struct.pack_into(">I", data, 120, 3)
+    with open(path, "wb") as f:
+        f.write(data)
+    with open(path, "rb") as f:
+        verify_data = f.read(128)
+    flags_after = struct.unpack_from(">I", verify_data, 120)[0]
+    print(f"vbmeta flags AFTER:  {flags_after} (0x{flags_after:x}) [PATCHED: hashtree + verification disabled]")
+    if flags_after != 3:
+        sys.exit("ERROR: Failed to verify patched vbmeta flags=3!")
+else:
+    print("vbmeta flags AFTER:  3 (0x3) [ALREADY DISABLED]")
+PY
 fi
 
 # Bundle ONLY allowed base LineageOS 23.2 onclite images (NO firmware/modem/bootloader)
@@ -252,11 +359,11 @@ for rpt in debloat_report.txt patch_report.txt merge_report.txt boot_patch_repor
 done
 
 cat > "${STAGE_DIR}/PORT_INFO.txt" <<EOF
-ROM: OxygenOS 16 (${DONOR_TAG}) -> Redmi Y3 (onclite) [A-only merged EROFS system.img]
-Base: LineageOS 23.2 (Android 16) onclite (vendor, boot [permissive], dtbo, vbmeta)
+ROM: OxygenOS 16 (${DONOR_TAG}) -> Redmi Y3 (onclite) [A-only merged ${FS_TYPE} system.img]
+Base: LineageOS 23.2 (Android 16) onclite (vendor [no avb], boot [stock kernel, permissive, no avb], dtbo, vbmeta [flags=3])
 Build Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)
 System Filesystem: ${FS_TYPE}${ACTIVE_ER_ALGO:+ (-z ${ACTIVE_ER_ALGO})}
-Merged system.img: ${SYS_MB} MB (${SYS_BYTES} bytes) vs ${SYSTEM_LIMIT_MB} MB limit
+Merged system.img: ${SYS_BYTES} bytes (${SYS_MIB} MiB) vs 4,768 MiB (5 GB decimal) / ${SYSTEM_LIMIT_MB} MiB (5 GiB binary)
 Included partitions: system, vendor, boot, dtbo, vbmeta (NO firmware/modem/bootloader)
 EOF
 
@@ -279,7 +386,7 @@ abort() {
 
 ui_print "========================================"
 ui_print " OxygenOS 16 (CPH2621) for Redmi Y3"
-ui_print " A-only merged EROFS bring-up build"
+ui_print " A-only merged system.img bring-up"
 ui_print "========================================"
 
 # 1. Verify target device codename (onclite or onc)
@@ -334,7 +441,7 @@ for p in vbmeta dtbo vendor system boot; do
   fi
 done
 
-# 5. Stream each image directly to block device (safe for 3-4 GB RAM; no /tmp 2.7 GB copy!)
+# 5. Stream each image directly to block device (safe for 3-4 GB RAM; no /tmp copy!)
 # Flash boot LAST so an interrupted write leaves the previous boot image intact.
 flash_part() {
   part="$1"
@@ -378,6 +485,9 @@ echo "=== Packaging TWRP/OrangeFox-flashable zip (STORE -0 for fast reliable str
 )
 rm -rf "${STAGE_DIR}"
 ls -lh "${OUT_ZIP}"
+
+echo "=== Zip archive integrity listing (top-level & images/) ==="
+7z l "${OUT_ZIP}" | grep -E "images/|IMAGE_SIZES|PORT_INFO|update-binary" || true
 
 if (( SPLIT_ARCHIVE == 1 )); then
   echo "=== Splitting output into <1.8 GB chunks for GitHub Releases ==="

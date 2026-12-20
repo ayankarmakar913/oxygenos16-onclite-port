@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # 04c_patch_boot.sh — Inspect/swap/patch base onclite boot.img:
 #   1. Optionally replace boot.img with CUSTOM_BOOT_IMG or swap kernel from CUSTOM_KERNEL_PKG.
-#   2. Check unpacked kernel for EROFS (+ LZ4HC) support strings.
-#   3. When REPACK_FS=erofs, patch /system in ramdisk fstab.qcom and system/etc/fstab.qcom
-#      from ext4 -> erofs (clean 'ro' flags, remove 'avb', keep 'wait,first_stage_mount')
-#      using 'magiskboot cpio' to preserve original ramdisk ownership/modes/symlinks.
+#   2. Check unpacked kernel for EROFS support strings (informational).
+#   3. Patch /system in ramdisk fstab.qcom and system/etc/fstab.qcom to remove 'avb':
+#        - REPACK_FS=ext4 : keep ext4, ro,barrier=1,discard, wait,first_stage_mount
+#        - REPACK_FS=erofs: switch to erofs, ro, wait,first_stage_mount
+#      Uses 'magiskboot cpio add' to preserve ramdisk ownership/modes/symlinks.
+#      Leaves /cache and /userdata (f2fs) completely untouched.
 #   4. Ensure androidboot.selinux=permissive is present in cmdline.
-#   5. Repack and independently verify cmdline and patched ramdisk fstabs.
+#   5. Repack and independently verify cmdline, /system fstab lines, and f2fs entries.
 set -euo pipefail
 
 if [[ $# -ne 1 ]]; then
@@ -18,7 +20,7 @@ WORK_DIR="$(realpath "$1")"
 BASE_IMG_DIR="${WORK_DIR}/base_images"
 BOOT_IMG="${BASE_IMG_DIR}/boot.img"
 REPORT="${WORK_DIR}/boot_patch_report.txt"
-REPACK_FS="${REPACK_FS:-erofs}"
+REPACK_FS="${REPACK_FS:-ext4}"
 CUSTOM_BOOT_IMG="${CUSTOM_BOOT_IMG:-}"
 CUSTOM_KERNEL_PKG="${CUSTOM_KERNEL_PKG:-}"
 
@@ -100,13 +102,11 @@ if [[ -n "${CUSTOM_KERNEL_PKG}" ]]; then
 
   log "Using custom kernel image: $(basename "${NEW_K}") ($(stat -c%s "${NEW_K}") bytes)"
   cp -f "${NEW_K}" "${BOOT_WORK}/new_kernel"
-  # Attempt magiskboot split for *-dtb appended kernels; fall back to direct kernel replace
   (
     cd "${BOOT_WORK}"
     if magiskboot split new_kernel 2>/dev/null && [[ -f kernel && -f kernel_dtb ]]; then
       log "Split appended DTB from custom kernel via magiskboot split."
     else
-      # Decompress if gzip/lz4 so magiskboot handles repack cleanly with existing format
       mv -f new_kernel kernel
       if [[ -n "${NEW_DTB}" ]]; then
         cp -f "${NEW_DTB}" kernel_dtb
@@ -126,25 +126,28 @@ cat "${BOOT_WORK}/header" | tee -a "${REPORT}"
 ORIG_CMDLINE="$(grep -E '^cmdline=' "${BOOT_WORK}/header" | head -n 1 | cut -d= -f2- || true)"
 log "Original cmdline: ${ORIG_CMDLINE}"
 
-# Step 2: Check unpacked kernel for EROFS (+ LZ4HC) support
+# Step 2: Check unpacked kernel version banner & EROFS support
 if [[ -f "${BOOT_WORK}/kernel" ]]; then
-  log "=== Kernel EROFS support check ==="
-  EROFS_HITS="$(strings "${BOOT_WORK}/kernel" 2>/dev/null | grep -iE 'erofs|z_erofs|fs_erofs' | head -n 12 || true)"
+  log "=== Kernel info ==="
+  KBANNER="$(strings "${BOOT_WORK}/kernel" 2>/dev/null | grep -m1 -E '^Linux version ' || true)"
+  log "Kernel banner: ${KBANNER:-unknown}"
+  EROFS_HITS="$(strings "${BOOT_WORK}/kernel" 2>/dev/null | grep -iE 'erofs|z_erofs|fs_erofs' | head -n 8 || true)"
   if [[ -n "${EROFS_HITS}" ]]; then
-    log "OK: Kernel contains EROFS strings:"
+    log "Kernel EROFS strings present:"
     echo "${EROFS_HITS}" | sed 's/^/  /' | tee -a "${REPORT}"
   else
-    log "WARNING: No EROFS strings found in unpacked kernel! Verify kernel 4.19 EROFS support before flashing EROFS system.img."
+    log "Kernel EROFS strings: none (normal for stock LineageOS 23.2 ext4 kernel)"
   fi
 fi
 
-# Helper: patch /system line inside an fstab.qcom from ext4 -> erofs (no avb, clean ro flags)
-patch_fstab_system_erofs() {
+# Helper: patch /system line inside an fstab.qcom (always removes avb; switches ext4->erofs only when requested)
+patch_fstab_system() {
   local fstab_path="$1"
-  python3 - "${fstab_path}" <<'PY'
-import re, sys
+  local target_fs="$2"
+  python3 - "${fstab_path}" "${target_fs}" <<'PY'
+import sys
 
-path = sys.argv[1]
+path, target_fs = sys.argv[1], sys.argv[2]
 with open(path, "r", encoding="utf-8") as f:
     lines = f.read().splitlines(keepends=True)
 
@@ -155,10 +158,14 @@ for line in lines:
     if stripped and not stripped.startswith("#"):
         parts = stripped.split()
         if len(parts) >= 5 and parts[1] == "/system":
-            src, mnt, fstype, opts, flags = parts[0], parts[1], parts[2], parts[3], parts[4]
+            src, mnt, _fstype, opts, flags = parts[0], parts[1], parts[2], parts[3], parts[4]
             extra = " ".join(parts[5:])
-            # Keep clean ro flag for EROFS
-            new_opts = "ro"
+            if target_fs == "erofs":
+                new_fs = "erofs"
+                new_opts = "ro"
+            else:
+                new_fs = "ext4"
+                new_opts = "ro,barrier=1,discard"
             # Remove avb / avb=... from fs_mgr_flags while keeping wait,first_stage_mount
             flag_list = [x for x in flags.split(",") if x and x != "avb" and not x.startswith("avb=")]
             for req in ("wait", "first_stage_mount"):
@@ -166,7 +173,7 @@ for line in lines:
                     flag_list.append(req)
             new_flags = ",".join(flag_list)
             newline = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
-            new_line = f"{src:<34} {mnt:<27} {'erofs':<8} {new_opts:<88} {new_flags}"
+            new_line = f"{src:<34} {mnt:<27} {new_fs:<8} {new_opts:<88} {new_flags}"
             if extra:
                 new_line += " " + extra
             new_line += newline
@@ -183,7 +190,7 @@ print("CHANGED" if changed else "UNCHANGED")
 PY
 }
 
-# Step 3: Inspect and patch ramdisk fstabs when REPACK_FS=erofs
+# Step 3: Patch /system in ramdisk fstabs for BOTH ext4 and erofs (remove avb; leave cache/data f2fs intact)
 RAMDISK_PATCHED=0
 if [[ -f "${BOOT_WORK}/ramdisk.cpio" ]]; then
   RD_TMP="${BOOT_WORK}/rd_extract"
@@ -198,21 +205,21 @@ if [[ -f "${BOOT_WORK}/ramdisk.cpio" ]]; then
     [[ -f "${f_path}" ]] || continue
 
     log "=== Ramdisk ${rel_fstab} BEFORE ==="
-    grep -E '/system[[:space:]]' "${f_path}" | tee -a "${REPORT}" || true
+    grep -E '[[:space:]]/(system|cache|data)[[:space:]]' "${f_path}" | tee -a "${REPORT}" || true
 
-    if [[ "${REPACK_FS}" == "erofs" ]]; then
-      orig_mode="$(stat -c '%a' "${f_path}")"
-      result="$(patch_fstab_system_erofs "${f_path}")"
-      log "Ramdisk ${rel_fstab} patch result: ${result}"
-      log "=== Ramdisk ${rel_fstab} AFTER ==="
-      grep -E '/system[[:space:]]' "${f_path}" | tee -a "${REPORT}" || true
-      if [[ "${result}" == "CHANGED" ]]; then
-        (
-          cd "${BOOT_WORK}"
-          magiskboot cpio ramdisk.cpio "add 0${orig_mode} ${rel_fstab} ${f_path}" >/dev/null
-        )
-        RAMDISK_PATCHED=1
-      fi
+    orig_mode="$(stat -c '%a' "${f_path}")"
+    result="$(patch_fstab_system "${f_path}" "${REPACK_FS}")"
+    log "Ramdisk ${rel_fstab} patch result (${REPACK_FS}): ${result}"
+
+    log "=== Ramdisk ${rel_fstab} AFTER ==="
+    grep -E '[[:space:]]/(system|cache|data)[[:space:]]' "${f_path}" | tee -a "${REPORT}" || true
+
+    if [[ "${result}" == "CHANGED" ]]; then
+      (
+        cd "${BOOT_WORK}"
+        magiskboot cpio ramdisk.cpio "add 0${orig_mode} ${rel_fstab} ${f_path}" >/dev/null
+      )
+      RAMDISK_PATCHED=1
     fi
   done
 fi
@@ -252,7 +259,7 @@ PY
   CMDLINE_PATCHED=1
 fi
 
-# Step 5: Repack & independently verify if anything changed
+# Step 5: Repack & independently verify
 if (( KERNEL_SWAPPED == 1 || RAMDISK_PATCHED == 1 || CMDLINE_PATCHED == 1 )); then
   (
     cd "${BOOT_WORK}"
@@ -278,22 +285,30 @@ if (( KERNEL_SWAPPED == 1 || RAMDISK_PATCHED == 1 || CMDLINE_PATCHED == 1 )); th
     exit 1
   fi
 
-  if [[ "${REPACK_FS}" == "erofs" ]]; then
-    for rel_fstab in fstab.qcom system/etc/fstab.qcom; do
-      vf="${VERIFY_DIR}/rd/${rel_fstab}"
-      [[ -f "${vf}" ]] || continue
-      vline="$(grep -E '[[:space:]]/system[[:space:]]' "${vf}" | head -n 1 || true)"
-      log "Verified ramdisk ${rel_fstab}: ${vline}"
-      if ! printf '%s' "${vline}" | grep -qE '[[:space:]]erofs[[:space:]]+ro[[:space:]]'; then
-        echo "ERROR: Verification failed — ${rel_fstab} /system line is not 'erofs ro'!" >&2
-        exit 1
-      fi
-      if printf '%s' "${vline}" | grep -qE '(^|,)avb(,|$|=)'; then
-        echo "ERROR: Verification failed — ${rel_fstab} /system line still contains 'avb'!" >&2
+  for rel_fstab in fstab.qcom system/etc/fstab.qcom; do
+    vf="${VERIFY_DIR}/rd/${rel_fstab}"
+    [[ -f "${vf}" ]] || continue
+    vline="$(grep -E '[[:space:]]/system[[:space:]]' "${vf}" | head -n 1 || true)"
+    log "Verified ramdisk ${rel_fstab} /system: ${vline}"
+    if printf '%s' "${vline}" | grep -qE '(^|,)avb(,|$|=)'; then
+      echo "ERROR: Verification failed — ${rel_fstab} /system still contains 'avb'!" >&2
+      exit 1
+    fi
+    if [[ "${REPACK_FS}" == "erofs" ]]; then
+      printf '%s' "${vline}" | grep -qE '[[:space:]]erofs[[:space:]]+ro[[:space:]]' || { echo "ERROR: ${rel_fstab} not erofs ro!" >&2; exit 1; }
+    else
+      printf '%s' "${vline}" | grep -qE '[[:space:]]ext4[[:space:]]+ro,barrier=1,discard[[:space:]]' || { echo "ERROR: ${rel_fstab} not ext4 ro,barrier=1,discard!" >&2; exit 1; }
+    fi
+    printf '%s' "${vline}" | grep -qE 'wait.*first_stage_mount|first_stage_mount.*wait' || { echo "ERROR: ${rel_fstab} missing wait,first_stage_mount!" >&2; exit 1; }
+    # Confirm /cache and /data remain f2fs
+    for mp in cache data; do
+      mline="$(grep -E "[[:space:]]/${mp}[[:space:]]" "${vf}" | head -n 1 || true)"
+      if [[ -n "${mline}" ]] && ! printf '%s' "${mline}" | grep -qE '[[:space:]]f2fs[[:space:]]'; then
+        echo "ERROR: ${rel_fstab} /${mp} is no longer f2fs: ${mline}" >&2
         exit 1
       fi
     done
-  fi
+  done
 
   mv -f "${BOOT_WORK}/boot_patched.img" "${BOOT_IMG}"
   log "SUCCESS: Repacked boot.img saved ($(stat -c%s "${BOOT_IMG}") bytes)"
@@ -301,4 +316,4 @@ else
   log "OK: boot.img already matches requested kernel, cmdline, and fstab."
 fi
 
-log "boot_patch_status: kernel_swapped=${KERNEL_SWAPPED} ramdisk_patched=${RAMDISK_PATCHED} cmdline_patched=${CMDLINE_PATCHED}"
+log "boot_patch_status: kernel_swapped=${KERNEL_SWAPPED} ramdisk_patched=${RAMDISK_PATCHED} cmdline_patched=${CMDLINE_PATCHED} repack_fs=${REPACK_FS}"
