@@ -244,6 +244,9 @@ jobs:
             if printf '%s' "${FSCK_HELP}" | grep -q -- '--preserve'; then
               fsck_flags+=(--preserve)
             fi
+            if printf '%s' "${FSCK_HELP}" | grep -q -- 'xattrs'; then
+              fsck_flags+=(--xattrs)
+            fi
             sudo fsck.erofs "${fsck_flags[@]}" "${orig_pay}"
 
             # Check whether security.selinux xattrs were extracted; backfill safe defaults if empty
@@ -316,21 +319,33 @@ jobs:
             )
             if [[ "${AVB_DYN}" -eq 1 ]]; then
               avb_args+=(--dynamic_partition_size)
+              python3 tools/avbtool.py "${avb_args[@]}"
             else
-              # Compute tight 4K-aligned partition_size large enough for hashtree + vbmeta + footer
+              # Compute tight 4K-aligned partition_size large enough for hashtree + vbmeta + footer, retrying if avbtool needs more blocks
               local part_sz
               part_sz="$(python3 - "${ext4_raw_sz}" <<'PY'
           import math, sys
           raw = int(sys.argv[1])
-          # 1/128 sha256 hashtree + 64 KiB vbmeta/footer/rounding margin
-          est = raw + math.ceil(raw / 128) + 73728
+          est = raw + math.ceil(raw / 120) + 131072
           est = math.ceil(est / 4096) * 4096
           print(est)
           PY
           )"
-              avb_args+=(--partition_size "${part_sz}")
+              local avb_ok=0
+              for _try in 1 2 3 4 5; do
+                if python3 tools/avbtool.py "${avb_args[@]}" --partition_size "${part_sz}"; then
+                  avb_ok=1
+                  break
+                fi
+                part_sz=$(( part_sz + 65536 ))
+                truncate -s "${ext4_raw_sz}" "${new_pay}"
+                echo "Retrying avbtool with partition_size=${part_sz}..."
+              done
+              if [[ "${avb_ok}" -ne 1 ]]; then
+                echo "ERROR: avbtool add_hashtree_footer failed after retries for ${pkg}" >&2
+                exit 1
+              fi
             fi
-            python3 tools/avbtool.py "${avb_args[@]}"
 
             local new_pay_sz
             new_pay_sz="$(stat -c%s "${new_pay}")"
