@@ -1,0 +1,185 @@
+name: Inspect CPH2621 Blur & Snapshot Flags (Read-Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      donor_path:
+        description: 'Path inside Blomp bucket'
+        required: false
+        type: string
+        default: 'roms/CPH2621_OOS16.zip'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: Extract my_product/my_stock/system_ext & scan blur flags
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        env:
+          MIN_FREE_GB: '25'
+        run: bash scripts/01_cleanup_runner.sh
+
+      - name: Install tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends rclone erofs-utils p7zip-full unzip jq curl python3 ca-certificates
+          PDG_URL="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" 'https://api.github.com/repos/ssut/payload-dumper-go/releases/latest' \
+            | jq -r '.assets[]?.browser_download_url | select(test("linux_amd64\\.tar\\.gz$"))' | head -n 1)"
+          mkdir -p /tmp/pdg
+          curl -fsSL "${PDG_URL}" -o /tmp/pdg/pdg.tar.gz
+          tar -xzf /tmp/pdg/pdg.tar.gz -C /tmp/pdg
+          sudo install -m 0755 "$(find /tmp/pdg -type f -name 'payload-dumper-go' | head -n 1)" /usr/local/bin/payload-dumper-go
+          rm -rf /tmp/pdg
+
+      - name: Pull donor from Blomp and extract only my_product, my_stock, system_ext
+        env:
+          BLOMP_ACCESS_KEY: ${{ secrets.BLOMP_ACCESS_KEY }}
+          BLOMP_SECRET_KEY: ${{ secrets.BLOMP_SECRET_KEY }}
+          BLOMP_BUCKET: ${{ secrets.BLOMP_BUCKET }}
+          DONOR_PATH: ${{ inputs.donor_path }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl imgs fs
+          RCLONE_CONF="$(mktemp)"
+          trap 'rm -f "${RCLONE_CONF}"' EXIT
+          cat > "${RCLONE_CONF}" <<EOF
+          [blomp]
+          type = s3
+          provider = Other
+          access_key_id = ${BLOMP_ACCESS_KEY}
+          secret_access_key = ${BLOMP_SECRET_KEY}
+          region = us-east-1
+          endpoint = https://storage.blomp.com
+          force_path_style = true
+          no_check_bucket = true
+          EOF
+
+          rclone --config "${RCLONE_CONF}" copyto "blomp:${BLOMP_BUCKET}/${DONOR_PATH#/}" dl/donor.zip --stats 30s --stats-one-line
+          rm -f "${RCLONE_CONF}"
+
+          7z e -y dl/donor.zip payload.bin -odl >/dev/null
+          rm -f dl/donor.zip
+
+          payload-dumper-go -o imgs -p my_product,my_stock,system_ext dl/payload.bin
+          rm -rf dl
+
+          for part in my_product my_stock system_ext; do
+            if [[ -f "imgs/${part}.img" ]]; then
+              fsck.erofs --extract="fs/${part}" --force "imgs/${part}.img"
+              rm -f "imgs/${part}.img"
+            fi
+          done
+          rm -rf imgs
+          df -h /
+
+      - name: Scan configs and SystemUI strings/resources for blur flags (read-only)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, zipfile
+
+          root = "fs"
+          kw_re = re.compile(
+              r"(blur|gaussian|gauss|snapshot|static_blur|render_?effect|oplus_blur|frosted|acrylic|glass_effect|bg_blur|realtime_blur|low_end)",
+              re.I,
+          )
+
+          print("========== 1. MATCHING FEATURE / CONFIG FILENAMES ==========")
+          for part in ("my_product", "my_stock", "system_ext"):
+              pdir = os.path.join(root, part)
+              if not os.path.isdir(pdir):
+                  continue
+              for dp, _dns, fns in os.walk(pdir):
+                  for fn in fns:
+                      if kw_re.search(fn) and fn.endswith((".xml", ".prop", ".txt", ".json", ".cfg", ".conf")):
+                          print(" ", os.path.join(dp, fn))
+
+          print("\n========== 2. MATCHING LINES IN XML / PROP / JSON / CFG (my_product, my_stock, system_ext) ==========")
+          hits = []
+          for part in ("my_product", "my_stock", "system_ext"):
+              pdir = os.path.join(root, part)
+              if not os.path.isdir(pdir):
+                  continue
+              for dp, _dns, fns in os.walk(pdir):
+                  for fn in fns:
+                      if not fn.endswith((".xml", ".prop", ".txt", ".json", ".cfg", ".conf")):
+                          continue
+                      fpath = os.path.join(dp, fn)
+                      if os.path.getsize(fpath) > 2 * 1024 * 1024:
+                          continue
+                      try:
+                          with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                              for lineno, line in enumerate(f, 1):
+                                  if kw_re.search(line):
+                                      s = line.strip()
+                                      if len(s) > 220:
+                                          s = s[:220] + "..."
+                                      hits.append((fpath, lineno, s))
+                      except Exception:
+                          pass
+
+          print(f"Total config line hits: {len(hits)}")
+          # Prioritize feature XMLs, build.prop, oplus_feature, sys_* config lines
+          prio = [h for h in hits if any(k in h[0] for k in ("build.prop", "feature", "extension", "permissions", "etc/config", "app_feature", "multimedia", "display"))]
+          other = [h for h in hits if h not in prio]
+          print(f"--- Priority hits ({len(prio)}) ---")
+          for fp, ln, s in prio[:180]:
+              print(f"  {fp}:{ln}: {s}")
+          if len(prio) > 180:
+              print(f"  ... ({len(prio) - 180} more priority hits omitted)")
+          print(f"--- Other config hits (showing up to 60 of {len(other)}) ---")
+          for fp, ln, s in other[:60]:
+              print(f"  {fp}:{ln}: {s}")
+
+          print("\n========== 3. SYSTEMUI.APK FEATURE/PROP/BLUR STRINGS (READ-ONLY) ==========")
+          sysui = "fs/system_ext/priv-app/SystemUI/SystemUI.apk"
+          if not os.path.isfile(sysui):
+              print("SystemUI.apk not found at", sysui)
+          else:
+              prop_pat = re.compile(
+                  rb"(?:ro|persist|sys|debug)\.[a-z0-9_.-]*(?:blur|gauss|snapshot|render_effect|window_blur|anim|low_?ram|surface_flinger)[a-z0-9_.-]*",
+                  re.I,
+              )
+              feat_pat = re.compile(
+                  rb"(?:oplus\.software\.|os\.charge\.|feature\.|com\.oplus\.)[a-z0-9_.-]*(?:blur|gauss|snapshot|static|render_effect|effect|low)[a-z0-9_.-]*",
+                  re.I,
+              )
+              sym_pat = re.compile(
+                  rb"[A-Za-z0-9_]*(?:SnapshotBlur|StaticBlur|GaussianBlur|GaussBlur|LowEndBlur|RealTimeBlur|BlurMode|BlurLevel|BlurType|BlurStyle|RenderEffectBlur|WindowBlur|SupportBlur|EnableBlur|DisableBlur|OplusBlur|BackgroundBlur|PanelBlur|QsBlur|ScrimBlur|MotionBlur|SurfaceBlur)[A-Za-z0-9_]*",
+              )
+              props, feats, syms = set(), set(), set()
+              with zipfile.ZipFile(sysui) as z:
+                  for info in z.infolist():
+                      if info.filename.endswith(".dex") or info.filename == "resources.arsc":
+                          data = z.read(info.filename)
+                          for m in prop_pat.findall(data):
+                              if 6 <= len(m) <= 90:
+                                  props.add(m.decode("ascii", "ignore"))
+                          for m in feat_pat.findall(data):
+                              if 8 <= len(m) <= 100:
+                                  feats.add(m.decode("ascii", "ignore"))
+                          for m in sym_pat.findall(data):
+                              if 6 <= len(m) <= 80:
+                                  syms.add(m.decode("ascii", "ignore"))
+              print(f"--- Prop strings in SystemUI ({len(props)}) ---")
+              for x in sorted(props)[:120]:
+                  print(" ", x)
+              print(f"--- Feature strings in SystemUI ({len(feats)}) ---")
+              for x in sorted(feats)[:120]:
+                  print(" ", x)
+              print(f"--- Blur mode / snapshot class/method/resource tokens ({len(syms)}) ---")
+              for x in sorted(syms)[:180]:
+                  print(" ", x)
+          PY
+          rm -rf fs
