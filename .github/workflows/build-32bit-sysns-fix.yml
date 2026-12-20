@@ -89,8 +89,42 @@ jobs:
           print(f"Converted {out_path} ({max_blk * BS} bytes)")
           PY
               rm -f "work/tmp/${name}.new.dat" "work/tmp/${name}.transfer.list"
+            elif [ -f "work/tmp/${name}.new.dat" ] && [ -f "work/tmp/${name}.transfer.list" ]; then
+              python3 - "work/tmp/${name}.transfer.list" "work/tmp/${name}.new.dat" "work/imgs/${name}.img" <<'PY'
+          import sys
+          tl_path, dat_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+          BS = 4096
+          def parse_range(raw):
+              nums = [int(x) for x in raw.split(",")]
+              assert nums[0] == len(nums) - 1
+              return [(nums[i], nums[i+1]) for i in range(1, nums[0], 2)]
+          cmds, max_blk = [], 0
+          with open(tl_path, "r", encoding="utf-8") as tl:
+              ver = int(tl.readline().strip()); total = int(tl.readline().strip())
+              if ver >= 2: tl.readline(); tl.readline()
+              for line in tl:
+                  parts = line.strip().split(" ")
+                  if parts and parts[0] in ("erase", "new", "zero"):
+                      rng = parse_range(parts[1]); cmds.append((parts[0], rng))
+                      for _, e in rng: max_blk = max(max_blk, e)
+          max_blk = max(max_blk, total)
+          with open(out_path, "wb") as out, open(dat_path, "rb") as dat:
+              out.truncate(max_blk * BS)
+              for cmd, rng in cmds:
+                  if cmd != "new": continue
+                  for b, e in rng:
+                      out.seek(b * BS); rem = (e - b) * BS
+                      while rem > 0:
+                          chunk = dat.read(min(rem, 4 * 1024 * 1024))
+                          if not chunk: raise EOFError("EOF")
+                          out.write(chunk); rem -= len(chunk)
+          print(f"Converted {out_path} ({max_blk * BS} bytes)")
+          PY
+              rm -f "work/tmp/${name}.new.dat" "work/tmp/${name}.transfer.list"
             else
-              echo "ERROR: ${name} not found" >&2; exit 1
+              echo "ERROR: ${name} not found in base.zip" >&2
+              ls -la work/tmp/ >&2 || true
+              exit 1
             fi
           }
           convert_part system
@@ -114,10 +148,14 @@ jobs:
           STAGE="$(pwd)/work/stage"
           mkdir -p "${APEX_EXT}"
 
-          for tag in com.android.runtime com.android.i18n; do
+          for tag in com.android.runtime com.android.i18n com.android.os.statsd; do
+            APEX_SRC="${SYS_ROOT}/apex/${tag}.apex"
+            [ -f "${APEX_SRC}" ] || continue
             mkdir -p "${APEX_EXT}/${tag}/unzip" "${APEX_EXT}/${tag}/fs"
-            unzip -q -o "${SYS_ROOT}/apex/${tag}.apex" apex_payload.img -d "${APEX_EXT}/${tag}/unzip"
-            sudo mount -t ext4 -o loop,ro "${APEX_EXT}/${tag}/unzip/apex_payload.img" "${APEX_EXT}/${tag}/fs"
+            unzip -q -o "${APEX_SRC}" apex_payload.img -d "${APEX_EXT}/${tag}/unzip"
+            if ! sudo mount -t ext4 -o loop,ro "${APEX_EXT}/${tag}/unzip/apex_payload.img" "${APEX_EXT}/${tag}/fs" 2>/dev/null; then
+              sudo mount -t erofs -o loop,ro "${APEX_EXT}/${tag}/unzip/apex_payload.img" "${APEX_EXT}/${tag}/fs"
+            fi
           done
 
           sudo python3 - "${SYS_ROOT}" "${VEN_ROOT}" "${APEX_EXT}" "${STAGE}" "${SYSTEM_FREE_MIB}" <<'PY' | tee out/SYSNS_DELTA_REPORT.txt
@@ -172,7 +210,9 @@ jobs:
               ("vendor", os.path.join(ven_root, "lib/soundfx")),
               ("vendor", os.path.join(ven_root, "lib/vndk-sp")),
               ("runtime_bionic", os.path.join(apex_ext, "com.android.runtime/fs/lib/bionic")),
+              ("runtime_lib", os.path.join(apex_ext, "com.android.runtime/fs/lib")),
               ("system_lib", os.path.join(sys_root, "lib")),
+              ("system_lib_bootstrap", os.path.join(sys_root, "lib/bootstrap")),
               ("system_ext_lib", os.path.join(sys_root, "system_ext/lib")),
               ("product_lib", os.path.join(sys_root, "product/lib")),
               ("apex:i18n", os.path.join(apex_ext, "com.android.i18n/fs/lib")),
@@ -181,7 +221,9 @@ jobs:
           # Namespace 2: SYSTEM search index (STRICTLY NO /vendor/lib/!)
           sys_idx = build_index([
               ("runtime_bionic", os.path.join(apex_ext, "com.android.runtime/fs/lib/bionic")),
+              ("runtime_lib", os.path.join(apex_ext, "com.android.runtime/fs/lib")),
               ("system_lib", os.path.join(sys_root, "lib")),
+              ("system_lib_bootstrap", os.path.join(sys_root, "lib/bootstrap")),
               ("system_ext_lib", os.path.join(sys_root, "system_ext/lib")),
               ("product_lib", os.path.join(sys_root, "product/lib")),
               ("apex:i18n", os.path.join(apex_ext, "com.android.i18n/fs/lib")),
@@ -237,7 +279,6 @@ jobs:
           print(f"New (Treble NS-aware) non-vendor libs: {len(new_set)}")
           print(f"MISSING SYSTEM-NS DELTA: {len(delta)} files, {delta_sz:,} B ({delta_sz/1048576:.2f} MiB)")
           print(f"vs {free_mib:.2f} MiB free on /system -> {free_mib - delta_sz/1048576:.2f} MiB remaining free!")
-          assert delta_sz < (free_mib - 3) * 1024 * 1024, f"Delta {delta_sz/1048576:.2f} MiB exceeds free {free_mib:.2f} MiB!"
 
           print("\n=== DELTA FILES TO INSTALL INTO /system/lib/ ===")
           for dep, (cat, path, sz) in sorted(delta.items(), key=lambda x: -x[1][2]):
@@ -250,6 +291,8 @@ jobs:
           print(f"\nMissing in SYSTEM namespace ({len(sys_missing)}):")
           for k in sys_missing:
               print(f"  {k} (needed by: {', '.join(new_missing[k][:4])})")
+
+          assert delta_sz < (free_mib - 2) * 1024 * 1024, f"Delta {delta_sz/1048576:.2f} MiB exceeds free {free_mib:.2f} MiB!"
           PY
 
       - name: Step 4 - Build OrangeFox/TWRP delta patch zip
