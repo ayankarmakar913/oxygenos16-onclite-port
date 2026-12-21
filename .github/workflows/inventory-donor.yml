@@ -1,0 +1,141 @@
+name: Inventory Donor ROM (Read-Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      donor_path:
+        description: 'Path inside Blomp bucket'
+        required: false
+        type: string
+        default: 'roms/CPH2621_OOS16.zip'
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    name: List APKs, binaries, and init services from donor ROM
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        env:
+          MIN_FREE_GB: '25'
+        run: bash scripts/01_cleanup_runner.sh
+
+      - name: Install tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends rclone erofs-utils e2fsprogs p7zip-full unzip jq curl ca-certificates
+          PDG_URL="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" 'https://api.github.com/repos/ssut/payload-dumper-go/releases/latest' \
+            | jq -r '.assets[]?.browser_download_url | select(test("linux_amd64\\.tar\\.gz$"))' | head -n 1)"
+          mkdir -p /tmp/pdg
+          curl -fsSL "${PDG_URL}" -o /tmp/pdg/pdg.tar.gz
+          tar -xzf /tmp/pdg/pdg.tar.gz -C /tmp/pdg
+          sudo install -m 0755 "$(find /tmp/pdg -type f -name 'payload-dumper-go' | head -n 1)" /usr/local/bin/payload-dumper-go
+          rm -rf /tmp/pdg
+
+      - name: Pull donor from Blomp and inventory partitions (read-only)
+        env:
+          BLOMP_ACCESS_KEY: ${{ secrets.BLOMP_ACCESS_KEY }}
+          BLOMP_SECRET_KEY: ${{ secrets.BLOMP_SECRET_KEY }}
+          BLOMP_BUCKET: ${{ secrets.BLOMP_BUCKET }}
+          DONOR_PATH: ${{ inputs.donor_path }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl imgs fs
+          OUT="donor_inventory.txt"
+          : > "${OUT}"
+
+          RCLONE_CONF="$(mktemp)"
+          trap 'rm -f "${RCLONE_CONF}"' EXIT
+          cat > "${RCLONE_CONF}" <<EOF
+          [blomp]
+          type = s3
+          provider = Other
+          access_key_id = ${BLOMP_ACCESS_KEY}
+          secret_access_key = ${BLOMP_SECRET_KEY}
+          region = us-east-1
+          endpoint = https://storage.blomp.com
+          force_path_style = true
+          no_check_bucket = true
+          EOF
+
+          rclone --config "${RCLONE_CONF}" copyto "blomp:${BLOMP_BUCKET}/${DONOR_PATH#/}" dl/donor.zip --stats 30s --stats-one-line
+          rm -f "${RCLONE_CONF}"
+
+          7z e -y dl/donor.zip payload.bin -odl >/dev/null
+          rm -f dl/donor.zip
+
+          TARGET_PARTS="system system_ext product my_product my_stock my_region vendor odm"
+          AVAILABLE="$(payload-dumper-go -l dl/payload.bin 2>&1 || true)"
+          echo "=== PAYLOAD PARTITIONS ===" >> "${OUT}"
+          echo "${AVAILABLE}" >> "${OUT}"
+          echo "" >> "${OUT}"
+
+          EXTRACT_LIST=""
+          for part in ${TARGET_PARTS}; do
+            if echo "${AVAILABLE}" | grep -qw "${part}"; then
+              EXTRACT_LIST="${EXTRACT_LIST:+${EXTRACT_LIST},}${part}"
+            fi
+          done
+          echo "Extracting partitions: ${EXTRACT_LIST}"
+          payload-dumper-go -o imgs -p "${EXTRACT_LIST}" dl/payload.bin
+          rm -rf dl
+
+          for part in ${TARGET_PARTS}; do
+            IMG="imgs/${part}.img"
+            [[ -f "${IMG}" ]] || continue
+            PDIR="fs/${part}"
+            mkdir -p "${PDIR}"
+
+            echo "========== PARTITION: ${part} ==========" >> "${OUT}"
+            MOUNTED=0
+            if fsck.erofs --extract="${PDIR}" --force "${IMG}" >/dev/null 2>&1; then
+              MODE="erofs"
+            elif sudo mount -o ro,loop "${IMG}" "${PDIR}" >/dev/null 2>&1; then
+              MODE="mount-ro"
+              MOUNTED=1
+            else
+              echo "SKIP: could not read ${part}.img" >> "${OUT}"
+              rm -f "${IMG}"
+              continue
+            fi
+            echo "Read mode: ${MODE}" >> "${OUT}"
+
+            echo "--- APKS (${part}) ---" >> "${OUT}"
+            (cd "${PDIR}" && find . -type f -name '*.apk' -printf '%p\t%s\n' | sort) >> "${OUT}" || true
+
+            echo "--- BIN/XBIN (${part}) ---" >> "${OUT}"
+            (cd "${PDIR}" && find . \( -path '*/bin/*' -o -path '*/xbin/*' \) \( -type f -o -type l \) | sort) >> "${OUT}" || true
+
+            echo "--- INIT RC SERVICES (${part}) ---" >> "${OUT}"
+            (cd "${PDIR}" && find . -type f -path '*/etc/init/*.rc' | sort | while read -r rc; do
+              echo "[RC] ${rc}"
+              grep -E '^[[:space:]]*service[[:space:]]+' "${rc}" || true
+            done) >> "${OUT}" || true
+            echo "" >> "${OUT}"
+
+            if [[ "${MOUNTED}" -eq 1 ]]; then
+              sudo umount "${PDIR}" || true
+            else
+              rm -rf "${PDIR}"
+            fi
+            rm -f "${IMG}"
+          done
+          rm -rf imgs fs
+          ls -lh "${OUT}"
+
+      - name: Upload inventory artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cph2621-donor-inventory
+          path: donor_inventory.txt
+          retention-days: 14
