@@ -42,7 +42,7 @@
 | KEEP | `OplusConfigOverlayCommsEx.apk` | `my_product/cust/TH/overlay/OplusConfigOverlayCommsEx/OplusConfigOverlayCommsEx.apk` | 8 KB | System overlay or framework resource |
 | KEEP | `OplusConfigOverlayCommsEx.apk` | `my_product/cust/TR/overlay/OplusConfigOverlayCommsEx/OplusConfigOverlayCommsEx.apk` | 8 KB | System overlay or framework resource |
 | KEEP | `OplusConfigOverlayMms.apk` | `my_product/cust/TR/overlay/OplusConfigOverlayMms/OplusConfigOverlayMms.apk` | 8 KB | System overlay or framework resource |
-| REMOVE | `plugin-cloud_entity_extraction-187699205-1006-pall-export.apk` | `my_product/etc/aisubsystem/Plugin/plugin-cloud_entity_extraction-187699205-1006-pall-export.apk` | 2.2 MB | System app or framework component |
+| KEEP | `plugin-cloud_entity_extraction-187699205-1006-pall-export.apk` | `my_product/etc/aisubsystem/Plugin/plugin-cloud_entity_extraction-187699205-1006-pall-export.apk` | 2.2 MB | System app or framework component |
 | KEEP | `GoogleExtShared.apk` | `my_product/non_overlay/app/GoogleExtShared/GoogleExtShared.apk` | 16 KB | Core system or Google service |
 | KEEP | `GooglePrintRecommendationService.apk` | `my_product/non_overlay/app/GooglePrintRecommendationService/GooglePrintRecommendationService.apk` | 185 KB | System app or framework component |
 | KEEP | `GooglePackageInstaller.apk` | `my_product/non_overlay/priv-app/GooglePackageInstaller/GooglePackageInstaller.apk` | 3.8 MB | Core system or Google service |
@@ -50,24 +50,24 @@
 | KEEP | `SetupWizard.apk` | `my_product/non_overlay/priv-app/SetupWizard/SetupWizard.apk` | 18.7 MB | Core system or Google service |
 | KEEP | `CarrierConfigOverlay.platform.SM6375B.apk` | `my_product/overlay/CarrierConfigOverlay.platform.SM6375B.apk` | 12 KB | System app or framework component |
 | KEEP | `CarrierConfigOverlay.product.23881B.apk` | `my_product/overlay/CarrierConfigOverlay.product.23881B.apk` | 24 KB | System app or framework component |
-| REMOVE | `GmsConfigOverlayASI_Features.apk` | `my_product/overlay/GmsConfigOverlayASI_Features/GmsConfigOverlayASI_Features.apk` | 12 KB | Core system or Google service |
+| KEEP | `GmsConfigOverlayASI_Features.apk` | `my_product/overlay/GmsConfigOverlayASI_Features/GmsConfigOverlayASI_Features.apk` | 12 KB | Core system or Google service |
 | KEEP | `GmsConfigOverlayCommonEx.apk` | `my_product/overlay/GmsConfigOverlayCommonEx/GmsConfigOverlayCommonEx.apk` | 32 KB | Core system or Google service |
 | KEEP | `GmsConfigOverlayComms.apk` | `my_product/overlay/GmsConfigOverlayComms/GmsConfigOverlayComms.apk` | 8 KB | Core system or Google service |
 | KEEP | `GmsConfigOverlayGSA.apk` | `my_product/overlay/GmsConfigOverlayGSA/GmsConfigOverlayGSA.apk` | 8 KB | Core system or Google service |
-| REMOVE | `OplusAiConfigOverlayCircleToSearch.apk` | `my_product/overlay/OplusAiConfigOverlayCircleToSearch/OplusAiConfigOverlayCircleToSearch.apk` | 12 KB | System app or framework component |
-| REMOVE | `OplusAiConfigOverlayCommon.apk` | `my_product/overlay/OplusAiConfigOverlayCommon/OplusAiConfigOverlayCommon.apk` | 8 KB | System app or framework component |
-| REMOVE | `OplusCameraBigBallConfigOverlay.apk` | `my_product/overlay/OplusCameraBigBallConfigOverlay/OplusCameraBigBallConfigOverlay.apk` | 8 KB | System overlay or framework resource |
+| KEEP | `OplusAiConfigOverlayCircleToSearch.apk` | `my_product/overlay/OplusAiConfigOverlayCircleToSearch/OplusAiConfigOverlayCircleToSearch.apk` | 12 KB | System app or framework component |
+| KEEP | `OplusAiConfigOverlayCommon.apk` | `my_product/overlay/OplusAiConfigOverlayCommon/OplusAiConfigOverlayCommon.apk` | 8 KB | System app or framework component |
+| KEEP | `OplusCameraBigBallConfigOverlay.apk` | `my_product/overlay/OplusCameraBigBallConfigOverlay/OplusCameraBigBallConfigOverlay.apk` | 8 KB | System overlay or framework resource |
 | KEEP | `OplusGmsConfigOverlayCommon.apk` | `my_product/overlay/OplusGmsConfigOverlayCommon/OplusGmsConfigOverlayCommon.apk` | 12 KB | Core system or Google service |
-| REMOVE | `SystemUIFingerprintRes_13_0_NONE.apk` | `my_product/overlay/SystemUIFingerprintRes_13_0_NONE.apk` | 286 KB | System app or framework component |
-| REMOVE | `SystemUIFingerprintRes_16_0_COSMOS.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_COSMOS.apk` | 8.4 MB | System app or framework component |
-| REMOVE | `SystemUIFingerprintRes_16_0_FIREWORKS.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_FIREWORKS.apk` | 4.4 MB | System app or framework component |
-| REMOVE | `SystemUIFingerprintRes_16_0_FY.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_FY.apk` | 4.1 MB | System app or framework component |
-| REMOVE | `SystemUIFingerprintRes_16_0_HY.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_HY.apk` | 1.6 MB | System app or framework component |
-| REMOVE | `SystemUIFingerprintRes_16_0_Halo.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_Halo.apk` | 2.7 MB | System app or framework component |
-| REMOVE | `SystemUIFingerprintRes_16_0_QY.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_QY.apk` | 4.0 MB | System app or framework component |
-| REMOVE | `SystemUIFingerprintRes_16_0_RIPPLE.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_RIPPLE.apk` | 2.9 MB | System app or framework component |
-| REMOVE | `SystemUIFingerprintRes_16_0_STRIPE.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_STRIPE.apk` | 1008 KB | System app or framework component |
-| REMOVE | `SystemUIFingerprintRes_16_0_SW.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_SW.apk` | 3.5 MB | System app or framework component |
+| KEEP | `SystemUIFingerprintRes_13_0_NONE.apk` | `my_product/overlay/SystemUIFingerprintRes_13_0_NONE.apk` | 286 KB | System app or framework component |
+| KEEP | `SystemUIFingerprintRes_16_0_COSMOS.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_COSMOS.apk` | 8.4 MB | System app or framework component |
+| KEEP | `SystemUIFingerprintRes_16_0_FIREWORKS.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_FIREWORKS.apk` | 4.4 MB | System app or framework component |
+| KEEP | `SystemUIFingerprintRes_16_0_FY.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_FY.apk` | 4.1 MB | System app or framework component |
+| KEEP | `SystemUIFingerprintRes_16_0_HY.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_HY.apk` | 1.6 MB | System app or framework component |
+| KEEP | `SystemUIFingerprintRes_16_0_Halo.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_Halo.apk` | 2.7 MB | System app or framework component |
+| KEEP | `SystemUIFingerprintRes_16_0_QY.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_QY.apk` | 4.0 MB | System app or framework component |
+| KEEP | `SystemUIFingerprintRes_16_0_RIPPLE.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_RIPPLE.apk` | 2.9 MB | System app or framework component |
+| KEEP | `SystemUIFingerprintRes_16_0_STRIPE.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_STRIPE.apk` | 1008 KB | System app or framework component |
+| KEEP | `SystemUIFingerprintRes_16_0_SW.apk` | `my_product/overlay/SystemUIFingerprintRes_16_0_SW.apk` | 3.5 MB | System app or framework component |
 | KEEP | `android_framework_res_overlay.display.product.23881.apk` | `my_product/overlay/android_framework_res_overlay.display.product.23881.apk` | 8 KB | System app or framework component |
 | KEEP | `android_framework_res_rro_export_oneplus.apk` | `my_product/overlay/android_framework_res_rro_export_oneplus.apk` | 12 KB | System app or framework component |
 | KEEP | `aon_framework_res_overlay.display.product.apk` | `my_product/overlay/aon_framework_res_overlay.display.product.apk` | 8 KB | System app or framework component |
@@ -113,7 +113,7 @@
 | KEEP | `FrameworksResCommon_Sys.apk` | `product/overlay/FrameworksResCommon_Sys.apk` | 28 KB | System overlay or framework resource |
 | KEEP | `GoogleDocumentsUIOverlay.apk` | `product/overlay/GoogleDocumentsUIOverlay.apk` | 8 KB | System overlay or framework resource |
 | KEEP | `GoogleExtServicesConfigOverlay.apk` | `product/overlay/GoogleExtServicesConfigOverlay.apk` | 8 KB | System overlay or framework resource |
-| REMOVE | `GoogleHealthFitnessFrameworkOverlay.apk` | `product/overlay/GoogleHealthFitnessFrameworkOverlay.apk` | 12 KB | System overlay or framework resource |
+| KEEP | `GoogleHealthFitnessFrameworkOverlay.apk` | `product/overlay/GoogleHealthFitnessFrameworkOverlay.apk` | 12 KB | System overlay or framework resource |
 | KEEP | `GooglePermissionControllerFrameworkOverlay.apk` | `product/overlay/GooglePermissionControllerFrameworkOverlay.apk` | 8 KB | System overlay or framework resource |
 | KEEP | `GooglePermissionControllerOverlay.apk` | `product/overlay/GooglePermissionControllerOverlay.apk` | 8 KB | System overlay or framework resource |
 | KEEP | `ModuleMetadataGoogleOverlay.apk` | `product/overlay/ModuleMetadataGoogleOverlay.apk` | 8 KB | System overlay or framework resource |
@@ -121,7 +121,7 @@
 | KEEP | `NavigationBarModeGesturalOverlay.apk` | `product/overlay/NavigationBarModeGestural/NavigationBarModeGesturalOverlay.apk` | 12 KB | System overlay or framework resource |
 | KEEP | `NcmTetheringResCommonGMS_Sys.apk` | `product/overlay/NcmTetheringResCommonGMS_Sys.apk` | 8 KB | Core system or Google service |
 | KEEP | `NcmTetheringResCommon_Sys.apk` | `product/overlay/NcmTetheringResCommon_Sys.apk` | 8 KB | System app or framework component |
-| REMOVE | `NotesRoleEnabledOverlay.apk` | `product/overlay/NotesRoleEnabled/NotesRoleEnabledOverlay.apk` | 8 KB | System overlay or framework resource |
+| KEEP | `NotesRoleEnabledOverlay.apk` | `product/overlay/NotesRoleEnabled/NotesRoleEnabledOverlay.apk` | 8 KB | System overlay or framework resource |
 | KEEP | `OplusCarrierConfig.apk` | `product/overlay/OplusCarrierConfig.apk` | 167 KB | System app or framework component |
 | KEEP | `SettingsResCommon_Sys.apk` | `product/overlay/SettingsResCommon_Sys.apk` | 16 KB | System app or framework component |
 | KEEP | `SystemUIResCommon_Sys.apk` | `product/overlay/SystemUIResCommon_Sys.apk` | 8 KB | System app or framework component |
@@ -188,7 +188,7 @@
 | KEEP | `Tag.apk` | `system/system/priv-app/Tag/Tag.apk` | 712 KB | System app or framework component |
 | KEEP | `UserDictionaryProvider.apk` | `system/system/priv-app/UserDictionaryProvider/UserDictionaryProvider.apk` | 36 KB | Core system or Google service |
 | KEEP | `AccessibilityMenu.apk` | `system_ext/app/AccessibilityMenu/AccessibilityMenu.apk` | 2.6 MB | System app or framework component |
-| REMOVE | `BTtestmode.apk` | `system_ext/app/BTtestmode/BTtestmode.apk` | 257 KB | System app or framework component |
+| KEEP | `BTtestmode.apk` | `system_ext/app/BTtestmode/BTtestmode.apk` | 257 KB | System app or framework component |
 | KEEP | `Battery.apk` | `system_ext/app/Battery/Battery.apk` | 21.8 MB | Oplus battery service (keep) |
 | KEEP | `CertInstaller.apk` | `system_ext/app/CertInstaller/CertInstaller.apk` | 2.2 MB | System app or framework component |
 | KEEP | `CrsVcrbtSwitch.apk` | `system_ext/app/CrsVcrbtSwitch/CrsVcrbtSwitch.apk` | 1.7 MB | System app or framework component |
@@ -209,7 +209,7 @@
 | KEEP | `NetworkSense_plugin_NwEstimate.apk` | `system_ext/app/NetworkSense_plugin_NwEstimate/NetworkSense_plugin_NwEstimate.apk` | 174 KB | System app or framework component |
 | KEEP | `NotificationCenter.apk` | `system_ext/app/NotificationCenter/NotificationCenter.apk` | 28.0 MB | System app or framework component |
 | KEEP | `NtnSatApp.apk` | `system_ext/app/NtnSatApp/NtnSatApp.apk` | 88 KB | System app or framework component |
-| REMOVE | `Olc.apk` | `system_ext/app/Olc/Olc.apk` | 4.7 MB | System app or framework component |
+| KEEP | `Olc.apk` | `system_ext/app/Olc/Olc.apk` | 4.7 MB | System app or framework component |
 | KEEP | `OplusAtlasService.apk` | `system_ext/app/OplusAtlasService/OplusAtlasService.apk` | 694 KB | System app or framework component |
 | KEEP | `OplusEyeProtect.apk` | `system_ext/app/OplusEyeProtect/OplusEyeProtect.apk` | 13.7 MB | System app or framework component |
 | KEEP | `OplusFlexibleWindowUI.apk` | `system_ext/app/OplusFlexibleWindowUI/OplusFlexibleWindowUI.apk` | 8.6 MB | System app or framework component |
@@ -217,13 +217,13 @@
 | KEEP | `OplusLocationService.apk` | `system_ext/app/OplusLocationService/OplusLocationService.apk` | 4.8 MB | System app or framework component |
 | KEEP | `OplusMediaController.apk` | `system_ext/app/OplusMediaController/OplusMediaController.apk` | 860 KB | System app or framework component |
 | KEEP | `OplusMultiApp.apk` | `system_ext/app/OplusMultiApp/OplusMultiApp.apk` | 9.1 MB | System app or framework component |
-| REMOVE | `OplusQualityProtect.apk` | `system_ext/app/OplusQualityProtect/OplusQualityProtect.apk` | 1.5 MB | System app or framework component |
+| KEEP | `OplusQualityProtect.apk` | `system_ext/app/OplusQualityProtect/OplusQualityProtect.apk` | 1.5 MB | System app or framework component |
 | KEEP | `OwkService.apk` | `system_ext/app/OwkService/OwkService.apk` | 57 KB | System app or framework component |
 | KEEP | `PowerMonitor.apk` | `system_ext/app/PowerMonitor/PowerMonitor.apk` | 2.8 MB | System app or framework component |
 | KEEP | `PowerSaveMode.apk` | `system_ext/app/PowerSaveMode/PowerSaveMode.apk` | 33 KB | System app or framework component |
 | KEEP | `QCC.apk` | `system_ext/app/QCC/QCC.apk` | 1.1 MB | System app or framework component |
 | KEEP | `QtiTelephonyService.apk` | `system_ext/app/QtiTelephonyService/QtiTelephonyService.apk` | 60 KB | System app or framework component |
-| REMOVE | `SAUHelper.apk` | `system_ext/app/SAUHelper/SAUHelper.apk` | 33 KB | System app or framework component |
+| KEEP | `SAUHelper.apk` | `system_ext/app/SAUHelper/SAUHelper.apk` | 33 KB | System app or framework component |
 | KEEP | `SafeCenter.apk` | `system_ext/app/SafeCenter/SafeCenter.apk` | 28.4 MB | System app or framework component |
 | KEEP | `SecureElement.apk` | `system_ext/app/SecureElement/SecureElement.apk` | 613 KB | System app or framework component |
 | KEEP | `SecurityPermission.apk` | `system_ext/app/SecurityPermission/SecurityPermission.apk` | 10.9 MB | System app or framework component |
@@ -236,7 +236,7 @@
 | KEEP | `SubsysPlugins_plugin_MotionSense.apk` | `system_ext/app/SubsysPlugins_plugin_MotionSense/SubsysPlugins_plugin_MotionSense.apk` | 557 KB | System app or framework component |
 | KEEP | `SubsysPlugins_plugin_WifiQoe.apk` | `system_ext/app/SubsysPlugins_plugin_WifiQoe/SubsysPlugins_plugin_WifiQoe.apk` | 405 KB | Core system or Google service |
 | KEEP | `SubsystemApp.apk` | `system_ext/app/SubsystemApp/SubsystemApp.apk` | 1.3 MB | System app or framework component |
-| REMOVE | `SystemAppUpdateService.apk` | `system_ext/app/SystemAppUpdateService/SystemAppUpdateService.apk` | 7.3 MB | System app or framework component |
+| KEEP | `SystemAppUpdateService.apk` | `system_ext/app/SystemAppUpdateService/SystemAppUpdateService.apk` | 7.3 MB | System app or framework component |
 | KEEP | `SystemUIPlugin.apk` | `system_ext/app/SystemUIPlugin/SystemUIPlugin.apk` | 7.7 MB | System app or framework component |
 | KEEP | `TTSatelliteAuth.apk` | `system_ext/app/TTSatelliteAuth/TTSatelliteAuth.apk` | 37 KB | System app or framework component |
 | KEEP | `UAFClient.apk` | `system_ext/app/UAFClient/UAFClient.apk` | 493 KB | System app or framework component |
@@ -1192,7 +1192,7 @@
 | REMOVE | `Chrome64.apk` | `my_product/app/Chrome64/Chrome64.apk` | 51.8 MB | Google Chrome web browser |
 | REMOVE | `GPay3.apk` | `my_product/app/GPay3/GPay3.apk` | 69.5 MB | Google Pay wallet app |
 | REMOVE | `Gmail2.apk` | `my_product/app/Gmail2/Gmail2.apk` | 152.8 MB | Google Gmail email client |
-| KEEP | `GoogleContacts.apk` | `my_product/app/GoogleContacts/GoogleContacts.apk` | 21.9 MB | Google Contacts manager app |
+| REMOVE | `GoogleContacts.apk` | `my_product/app/GoogleContacts/GoogleContacts.apk` | 21.9 MB | Google Contacts manager app |
 | REMOVE | `GoogleLens.apk` | `my_product/app/GoogleLens/GoogleLens.apk` | 3.2 MB | Google Lens visual search |
 | REMOVE | `GoogleWallet.apk` | `my_product/app/GoogleWallet/GoogleWallet.apk` | 17.4 MB | Google Wallet NFC app |
 | KEEP | `LatinImeGoogle.apk` | `my_product/app/LatinImeGoogle/LatinImeGoogle.apk` | 77.0 MB | Gboard Google keyboard app |
@@ -1204,18 +1204,18 @@
 | KEEP | `GoogleDialer.apk` | `my_product/priv-app/GoogleDialer/GoogleDialer.apk` | 83.0 MB | Google Phone dialer app |
 | REMOVE | `GoogleFiles.apk` | `my_product/priv-app/GoogleFiles/GoogleFiles.apk` | 26.1 MB | Files by Google app |
 | KEEP | `Messages.apk` | `my_product/priv-app/Messages/Messages.apk` | 158.9 MB | Google Messages SMS/RCS app |
-| REMOVE | `Wellbeing.apk` | `my_product/priv-app/Wellbeing/Wellbeing.apk` | 24.4 MB | Digital Wellbeing usage app |
+| KEEP | `Wellbeing.apk` | `my_product/priv-app/Wellbeing/Wellbeing.apk` | 24.4 MB | Digital Wellbeing usage app |
 | REMOVE | `Browser.apk` | `my_stock/app/Browser/Browser.apk` | 234.4 MB | Stock OnePlus web browser |
-| REMOVE | `Calculator2.apk` | `my_stock/app/Calculator2/Calculator2.apk` | 16.5 MB | OnePlus Calculator app |
+| KEEP | `Calculator2.apk` | `my_stock/app/Calculator2/Calculator2.apk` | 16.5 MB | OnePlus Calculator app |
 | KEEP | `Clock.apk` | `my_stock/app/Clock/Clock.apk` | 35.3 MB | Clock, alarm, timer app |
-| REMOVE | `FileManager.apk` | `my_stock/app/FileManager/FileManager.apk` | 44.6 MB | OnePlus File Manager app |
-| REMOVE | `OppoCompass2.apk` | `my_stock/app/OppoCompass2/OppoCompass2.apk` | 10.4 MB | OnePlus Compass utility app |
-| REMOVE | `OppoWeather2.apk` | `my_stock/app/OppoWeather2/OppoWeather2.apk` | 58.9 MB | OnePlus Weather forecast app |
-| REMOVE | `Contacts.apk` | `my_stock/priv-app/Contacts/Contacts.apk` | 61.3 MB | Stock Oplus Contacts app |
-| REMOVE | `OplusScreenRecorder.apk` | `my_stock/priv-app/OplusScreenRecorder/OplusScreenRecorder.apk` | 17.2 MB | OnePlus Screen Recorder app |
-| REMOVE | `OppoGallery2.apk` | `my_stock/priv-app/OppoGallery2/OppoGallery2.apk` | 335.4 MB | OnePlus Photos gallery app |
+| KEEP | `FileManager.apk` | `my_stock/app/FileManager/FileManager.apk` | 44.6 MB | OnePlus File Manager app |
+| KEEP | `OppoCompass2.apk` | `my_stock/app/OppoCompass2/OppoCompass2.apk` | 10.4 MB | OnePlus Compass utility app |
+| KEEP | `OppoWeather2.apk` | `my_stock/app/OppoWeather2/OppoWeather2.apk` | 58.9 MB | OnePlus Weather forecast app |
+| KEEP | `Contacts.apk` | `my_stock/priv-app/Contacts/Contacts.apk` | 61.3 MB | Stock Oplus Contacts app |
+| KEEP | `OplusScreenRecorder.apk` | `my_stock/priv-app/OplusScreenRecorder/OplusScreenRecorder.apk` | 17.2 MB | OnePlus Screen Recorder app |
+| KEEP | `OppoGallery2.apk` | `my_stock/priv-app/OppoGallery2/OppoGallery2.apk` | 335.4 MB | OnePlus Photos gallery app |
 | KEEP | `Screenshot.apk` | `my_stock/priv-app/Screenshot/Screenshot.apk` | 51.0 MB | System screenshot capture app |
-| REMOVE | `VideoGallery.apk` | `my_stock/priv-app/VideoGallery/VideoGallery.apk` | 79.5 MB | OnePlus Video player app |
+| KEEP | `VideoGallery.apk` | `my_stock/priv-app/VideoGallery/VideoGallery.apk` | 79.5 MB | OnePlus Video player app |
 
 ## 3. OnePlus Extras, Store, Preloads, and AI Features (Candidates to Remove)
 
@@ -1226,7 +1226,7 @@
 | REMOVE | `AONService.apk` | `my_product/app/AONService/AONService.apk` | 21.2 MB | Always-On sensing AI service |
 | REMOVE | `Facebook-appmanager.apk` | `my_product/app/Facebook-appmanager/Facebook-appmanager.apk` | 8.2 MB | Facebook preloaded bloat app |
 | REMOVE | `GoogleAssistantShell.apk` | `my_product/app/GoogleAssistantShell/GoogleAssistantShell.apk` | 2.3 MB | Google Assistant shell app |
-| REMOVE | `SpeechServicesByGoogle.apk` | `my_product/app/SpeechServicesByGoogle/SpeechServicesByGoogle.apk` | 73.6 MB | Google speech TTS/STT engine |
+| KEEP | `SpeechServicesByGoogle.apk` | `my_product/app/SpeechServicesByGoogle/SpeechServicesByGoogle.apk` | 73.6 MB | Google speech TTS/STT engine |
 | REMOVE | `clouddpc.apk` | `my_product/app/clouddpc/clouddpc.apk` | 22.4 MB | Enterprise cloud DPC app |
 | REMOVE | `talkback.apk` | `my_product/app/talkback/talkback.apk` | 42.4 MB | Google TalkBack screen reader |
 | REMOVE | `Drive.apk` | `my_product/del-app-pre/Drive_del/Drive.apk` | 60.8 MB | Preloaded removable stub app |
@@ -1243,87 +1243,87 @@
 | REMOVE | `Facebook-services.apk` | `my_product/priv-app/Facebook-services/Facebook-services.apk` | 10.0 MB | Facebook preloaded bloat app |
 | REMOVE | `FamilyLinkParentalControls.apk` | `my_product/priv-app/FamilyLinkParentalControls/FamilyLinkParentalControls.apk` | 28.0 MB | Google Family Link controls |
 | REMOVE | `GoogleOneTimeInitializer.apk` | `my_product/priv-app/GoogleOneTimeInitializer/GoogleOneTimeInitializer.apk` | 1.0 MB | Google one-time setup extra |
-| REMOVE | `GoogleRestore.apk` | `my_product/priv-app/GoogleRestore/GoogleRestore.apk` | 29.7 MB | Google cloud restore wizard |
+| KEEP | `GoogleRestore.apk` | `my_product/priv-app/GoogleRestore/GoogleRestore.apk` | 29.7 MB | Google cloud restore wizard |
 | REMOVE | `GoogleVelvet_CTS.apk` | `my_product/priv-app/GoogleVelvet_CTS/GoogleVelvet_CTS.apk` | 298.6 MB | Google Search / Assistant app |
 | REMOVE | `PrivateComputeServices.apk` | `my_product/priv-app/PrivateComputeServices/PrivateComputeServices.apk` | 35.5 MB | Google Private Compute AI |
-| KEEP | `Instant.apk` | `my_region/app/Instant/Instant.apk` | 54.1 MB | OnePlus/ColorOS stock extra app |
-| KEEP | `NOTIFICATION.apk` | `my_region/priv-app/NOTIFICATION/NOTIFICATION.apk` | 5.0 MB | OnePlus/ColorOS stock extra app |
+| REMOVE | `Instant.apk` | `my_region/app/Instant/Instant.apk` | 54.1 MB | OnePlus/ColorOS stock extra app |
+| REMOVE | `NOTIFICATION.apk` | `my_region/priv-app/NOTIFICATION/NOTIFICATION.apk` | 5.0 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `AIMemory.apk` | `my_stock/app/AIMemory/AIMemory.apk` | 88.1 MB | OnePlus AI Memory feature |
-| REMOVE | `AIWriter.apk` | `my_stock/app/AIWriter/AIWriter.apk` | 28.7 MB | OnePlus AI Writer feature |
+| KEEP | `AIWriter.apk` | `my_stock/app/AIWriter/AIWriter.apk` | 28.7 MB | OnePlus AI Writer feature |
 | REMOVE | `ARCore.apk` | `my_stock/app/ARCore/ARCore.apk` | 1.1 MB | OnePlus/ColorOS stock extra app |
-| REMOVE | `Aod.apk` | `my_stock/app/Aod/Aod.apk` | 41.1 MB | Always-On Display (unused LCD) |
-| REMOVE | `AssistantScreen.apk` | `my_stock/app/AssistantScreen/AssistantScreen.apk` | 51.2 MB | OnePlus Shelf / Assistant screen |
-| REMOVE | `BeaconLink.apk` | `my_stock/app/BeaconLink/BeaconLink.apk` | 35.4 MB | OnePlus offline call extra |
-| KEEP | `COSA.apk` | `my_stock/app/COSA/COSA.apk` | 11.7 MB | OnePlus/ColorOS stock extra app |
+| KEEP | `Aod.apk` | `my_stock/app/Aod/Aod.apk` | 41.1 MB | Always-On Display (unused LCD) |
+| DEL-APP | `AssistantScreen.apk` | `my_stock/app/AssistantScreen/AssistantScreen.apk` | 51.2 MB | OnePlus Shelf / Assistant screen |
+| DEL-APP | `BeaconLink.apk` | `my_stock/app/BeaconLink/BeaconLink.apk` | 35.4 MB | OnePlus offline call extra |
+| REMOVE | `COSA.apk` | `my_stock/app/COSA/COSA.apk` | 11.7 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `ChildrenSpace.apk` | `my_stock/app/ChildrenSpace/ChildrenSpace.apk` | 37.2 MB | OnePlus Kids Space mode |
 | REMOVE | `ChromePartnerProvider.apk` | `my_stock/app/ChromePartnerProvider/ChromePartnerProvider.apk` | 1.3 MB | Chrome partner bookmarks provider |
 | REMOVE | `ColorAccessibilityAssistant.apk` | `my_stock/app/ColorAccessibilityAssistant/ColorAccessibilityAssistant.apk` | 50.9 MB | ColorOS accessibility extra |
 | REMOVE | `ColorDirectService.apk` | `my_stock/app/ColorDirectService/ColorDirectService.apk` | 64.0 MB | ColorOS direct service extra |
-| KEEP | `Colorx.apk` | `my_stock/app/Colorx/Colorx.apk` | 19.0 MB | OnePlus/ColorOS stock extra app |
+| REMOVE | `Colorx.apk` | `my_stock/app/Colorx/Colorx.apk` | 19.0 MB | OnePlus/ColorOS stock extra app |
 | KEEP | `FileEncryption.apk` | `my_stock/app/FileEncryption/FileEncryption.apk` | 12.3 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `FloatAssistant.apk` | `my_stock/app/FloatAssistant/FloatAssistant.apk` | 35.5 MB | OnePlus Assistive Ball extra |
-| KEEP | `LocationProxy.apk` | `my_stock/app/LocationProxy/LocationProxy.apk` | 7.5 MB | OnePlus/ColorOS stock extra app |
+| REMOVE | `LocationProxy.apk` | `my_stock/app/LocationProxy/LocationProxy.apk` | 7.5 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `MCS.apk` | `my_stock/app/MCS/MCS.apk` | 26.0 MB | OnePlus cloud messaging push |
-| KEEP | `MSPService.apk` | `my_stock/app/MSPService/MSPService.apk` | 10.2 MB | OnePlus/ColorOS stock extra app |
+| REMOVE | `MSPService.apk` | `my_stock/app/MSPService/MSPService.apk` | 10.2 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `Melody.apk` | `my_stock/app/Melody/Melody.apk` | 30.8 MB | OnePlus ringtone/melody extra |
 | REMOVE | `OcrScanner.apk` | `my_stock/app/OcrScanner/OcrScanner.apk` | 67.1 MB | OnePlus OCR text scanner |
-| KEEP | `OpenCapabilityService.apk` | `my_stock/app/OpenCapabilityService/OpenCapabilityService.apk` | 6.0 MB | OnePlus/ColorOS stock extra app |
+| REMOVE | `OpenCapabilityService.apk` | `my_stock/app/OpenCapabilityService/OpenCapabilityService.apk` | 6.0 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `OplusOperationManual.apk` | `my_stock/app/OplusOperationManual/OplusOperationManual.apk` | 24.0 MB | OnePlus user manual app |
 | REMOVE | `OplusPhoneActivation.apk` | `my_stock/app/OplusPhoneActivation/OplusPhoneActivation.apk` | 9.1 MB | OnePlus/ColorOS stock extra app |
 | KEEP | `OplusSecurityKeyboard.apk` | `my_stock/app/OplusSecurityKeyboard/OplusSecurityKeyboard.apk` | 630 KB | OnePlus/ColorOS stock extra app |
-| REMOVE | `OppoWeatherService.apk` | `my_stock/app/OppoWeatherService/OppoWeatherService.apk` | 13.9 MB | OnePlus/ColorOS stock extra app |
+| KEEP | `OppoWeatherService.apk` | `my_stock/app/OppoWeatherService/OppoWeatherService.apk` | 13.9 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `RomUpdate.apk` | `my_stock/app/RomUpdate/RomUpdate.apk` | 2.3 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `SceneMode.apk` | `my_stock/app/SceneMode/SceneMode.apk` | 15.2 MB | OnePlus Zen/Scene mode extra |
 | REMOVE | `SecurePay.apk` | `my_stock/app/SecurePay/SecurePay.apk` | 14.6 MB | OnePlus Secure Pay extra |
 | REMOVE | `SmartEngine.apk` | `my_stock/app/SmartEngine/SmartEngine.apk` | 22.2 MB | OnePlus Smart Engine service |
-| REMOVE | `SmartSideBar.apk` | `my_stock/app/SmartSideBar/SmartSideBar.apk` | 26.9 MB | OnePlus Smart Sidebar panel |
+| KEEP | `SmartSideBar.apk` | `my_stock/app/SmartSideBar/SmartSideBar.apk` | 26.9 MB | OnePlus Smart Sidebar panel |
 | REMOVE | `StdSP.apk` | `my_stock/app/StdSP/StdSP.apk` | 102.6 MB | OnePlus extra service app |
-| KEEP | `VariUIEngine.apk` | `my_stock/app/VariUIEngine/VariUIEngine.apk` | 12.5 MB | OnePlus UI theme engine |
+| REMOVE | `VariUIEngine.apk` | `my_stock/app/VariUIEngine/VariUIEngine.apk` | 12.5 MB | OnePlus UI theme engine |
 | KEEP | `WallpaperChooser.apk` | `my_stock/app/WallpaperChooser/WallpaperChooser.apk` | 52.2 MB | OnePlus wallpaper picker app |
 | REMOVE | `ambientalert.apk` | `my_stock/app/ambientalert/ambientalert.apk` | 14.7 MB | Ambient alert notification extra |
-| REMOVE | `BackupAndRestore.apk` | `my_stock/del-app/BackupAndRestore/BackupAndRestore.apk` | 28.6 MB | Preloaded removable stub app |
+| KEEP | `BackupAndRestore.apk` | `my_stock/del-app/BackupAndRestore/BackupAndRestore.apk` | 28.6 MB | Preloaded removable stub app |
 | REMOVE | `EAOnePlusStore.apk` | `my_stock/del-app/EAOnePlusStore/EAOnePlusStore.apk` | 50.3 MB | Preloaded removable stub app |
-| REMOVE | `NewSoundRecorder.apk` | `my_stock/del-app/NewSoundRecorder/NewSoundRecorder.apk` | 51.2 MB | Preloaded removable stub app |
-| REMOVE | `OPBreathMode.apk` | `my_stock/del-app/OPBreathMode/OPBreathMode.apk` | 57.4 MB | Preloaded removable stub app |
+| KEEP | `NewSoundRecorder.apk` | `my_stock/del-app/NewSoundRecorder/NewSoundRecorder.apk` | 51.2 MB | Preloaded removable stub app |
+| KEEP | `OPBreathMode.apk` | `my_stock/del-app/OPBreathMode/OPBreathMode.apk` | 57.4 MB | Preloaded removable stub app |
 | REMOVE | `OPForum.apk` | `my_stock/del-app/OPForum/OPForum.apk` | 29.7 MB | Preloaded removable stub app |
-| REMOVE | `OPWidget.apk` | `my_stock/del-app/OPWidget/OPWidget.apk` | 791 KB | Preloaded removable stub app |
-| REMOVE | `OppoNote2.apk` | `my_stock/del-app/OppoNote2/OppoNote2.apk` | 244.8 MB | Preloaded removable stub app |
-| REMOVE | `OppoTranslation.apk` | `my_stock/del-app/OppoTranslation/OppoTranslation.apk` | 70.2 MB | Preloaded removable stub app |
-| REMOVE | `Pictorial.apk` | `my_stock/del-app/Pictorial/Pictorial.apk` | 58.3 MB | Preloaded removable stub app |
+| KEEP | `OPWidget.apk` | `my_stock/del-app/OPWidget/OPWidget.apk` | 791 KB | Preloaded removable stub app |
+| KEEP | `OppoNote2.apk` | `my_stock/del-app/OppoNote2/OppoNote2.apk` | 244.8 MB | Preloaded removable stub app |
+| DEL-APP | `OppoTranslation.apk` | `my_stock/del-app/OppoTranslation/OppoTranslation.apk` | 70.2 MB | Preloaded removable stub app |
+| KEEP | `Pictorial.apk` | `my_stock/del-app/Pictorial/Pictorial.apk` | 58.3 MB | Preloaded removable stub app |
 | REMOVE | `RiderMode.apk` | `my_stock/del-app/RiderMode/RiderMode.apk` | 11.7 MB | Preloaded removable stub app |
 | REMOVE | `OBrain.apk` | `my_stock/non_overlay/app/OBrain/OBrain.apk` | 1.9 MB | Oplus AI brain engine |
 | REMOVE | `AIUnit.apk` | `my_stock/priv-app/AIUnit/AIUnit.apk` | 82.9 MB | OnePlus AI engine service |
 | REMOVE | `AccessoryFramework.apk` | `my_stock/priv-app/AccessoryFramework/AccessoryFramework.apk` | 56.8 MB | OnePlus accessory companion |
-| KEEP | `BlackListApp.apk` | `my_stock/priv-app/BlackListApp/BlackListApp.apk` | 14.3 MB | OnePlus/ColorOS stock extra app |
-| KEEP | `ColorfulEngine.apk` | `my_stock/priv-app/ColorfulEngine/ColorfulEngine.apk` | 32.5 MB | OnePlus theme color engine |
+| REMOVE | `BlackListApp.apk` | `my_stock/priv-app/BlackListApp/BlackListApp.apk` | 14.3 MB | OnePlus/ColorOS stock extra app |
+| REMOVE | `ColorfulEngine.apk` | `my_stock/priv-app/ColorfulEngine/ColorfulEngine.apk` | 32.5 MB | OnePlus theme color engine |
 | REMOVE | `ContentPortal.apk` | `my_stock/priv-app/ContentPortal/ContentPortal.apk` | 17.7 MB | OnePlus Content Portal extra |
-| KEEP | `DRS.apk` | `my_stock/priv-app/DRS/DRS.apk` | 3.2 MB | OnePlus/ColorOS stock extra app |
-| KEEP | `DSF.apk` | `my_stock/priv-app/DSF/DSF.apk` | 8.9 MB | OnePlus/ColorOS stock extra app |
-| KEEP | `DeviceIntegrationService.apk` | `my_stock/priv-app/DeviceIntegrationService/DeviceIntegrationService.apk` | 3.0 MB | OnePlus/ColorOS stock extra app |
-| REMOVE | `GlobalSearch.apk` | `my_stock/priv-app/GlobalSearch/GlobalSearch.apk` | 74.2 MB | OnePlus Global Search extra |
-| REMOVE | `HeyCast.apk` | `my_stock/priv-app/HeyCast/HeyCast.apk` | 12.8 MB | HeyTap screen casting app |
-| KEEP | `InCallUI.apk` | `my_stock/priv-app/InCallUI/InCallUI.apk` | 22.3 MB | OnePlus/ColorOS stock extra app |
-| REMOVE | `KeKeUserCenter.apk` | `my_stock/priv-app/KeKeUserCenter/KeKeUserCenter.apk` | 53.2 MB | OnePlus/HeyTap account center |
+| REMOVE | `DRS.apk` | `my_stock/priv-app/DRS/DRS.apk` | 3.2 MB | OnePlus/ColorOS stock extra app |
+| REMOVE | `DSF.apk` | `my_stock/priv-app/DSF/DSF.apk` | 8.9 MB | OnePlus/ColorOS stock extra app |
+| REMOVE | `DeviceIntegrationService.apk` | `my_stock/priv-app/DeviceIntegrationService/DeviceIntegrationService.apk` | 3.0 MB | OnePlus/ColorOS stock extra app |
+| KEEP | `GlobalSearch.apk` | `my_stock/priv-app/GlobalSearch/GlobalSearch.apk` | 74.2 MB | OnePlus Global Search extra |
+| KEEP | `HeyCast.apk` | `my_stock/priv-app/HeyCast/HeyCast.apk` | 12.8 MB | HeyTap screen casting app |
+| REMOVE | `InCallUI.apk` | `my_stock/priv-app/InCallUI/InCallUI.apk` | 22.3 MB | OnePlus/ColorOS stock extra app |
+| KEEP | `KeKeUserCenter.apk` | `my_stock/priv-app/KeKeUserCenter/KeKeUserCenter.apk` | 53.2 MB | OnePlus/HeyTap account center |
 | REMOVE | `LinktoWindows.apk` | `my_stock/priv-app/LinktoWindows/LinktoWindows.apk` | 91.4 MB | Microsoft Link to Windows |
-| KEEP | `LockAssistant.apk` | `my_stock/priv-app/LockAssistant/LockAssistant.apk` | 12.1 MB | OnePlus/ColorOS stock extra app |
-| KEEP | `MDSService.apk` | `my_stock/priv-app/MDSService/MDSService.apk` | 6.3 MB | OnePlus/ColorOS stock extra app |
-| KEEP | `MediaTurbo.apk` | `my_stock/priv-app/MediaTurbo/MediaTurbo.apk` | 6.5 MB | OnePlus/ColorOS stock extra app |
+| REMOVE | `LockAssistant.apk` | `my_stock/priv-app/LockAssistant/LockAssistant.apk` | 12.1 MB | OnePlus/ColorOS stock extra app |
+| REMOVE | `MDSService.apk` | `my_stock/priv-app/MDSService/MDSService.apk` | 6.3 MB | OnePlus/ColorOS stock extra app |
+| REMOVE | `MediaTurbo.apk` | `my_stock/priv-app/MediaTurbo/MediaTurbo.apk` | 6.5 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `Metis.apk` | `my_stock/priv-app/Metis/Metis.apk` | 21.6 MB | Oplus AI context engine |
-| REMOVE | `MyDevices.apk` | `my_stock/priv-app/MyDevices/MyDevices.apk` | 27.2 MB | OnePlus My Devices hub |
+| KEEP | `MyDevices.apk` | `my_stock/priv-app/MyDevices/MyDevices.apk` | 27.2 MB | OnePlus My Devices hub |
 | REMOVE | `OPMemberShip.apk` | `my_stock/priv-app/OPMemberShip/OPMemberShip.apk` | 32.2 MB | OnePlus membership store app |
-| REMOVE | `OPSynergy.apk` | `my_stock/priv-app/OPSynergy/OPSynergy.apk` | 57.3 MB | OnePlus multi-screen synergy |
-| REMOVE | `OShare.apk` | `my_stock/priv-app/OShare/OShare.apk` | 23.1 MB | OnePlus file sharing app |
-| KEEP | `Omacp.apk` | `my_stock/priv-app/Omacp/Omacp.apk` | 6.9 MB | OnePlus/ColorOS stock extra app |
-| REMOVE | `OplusGames.apk` | `my_stock/priv-app/OplusGames/OplusGames.apk` | 146.8 MB | OnePlus Games hub app |
+| KEEP | `OPSynergy.apk` | `my_stock/priv-app/OPSynergy/OPSynergy.apk` | 57.3 MB | OnePlus multi-screen synergy |
+| KEEP | `OShare.apk` | `my_stock/priv-app/OShare/OShare.apk` | 23.1 MB | OnePlus file sharing app |
+| REMOVE | `Omacp.apk` | `my_stock/priv-app/Omacp/Omacp.apk` | 6.9 MB | OnePlus/ColorOS stock extra app |
+| KEEP | `OplusGames.apk` | `my_stock/priv-app/OplusGames/OplusGames.apk` | 146.8 MB | OnePlus Games hub app |
 | KEEP | `OppoTranslationService.apk` | `my_stock/priv-app/OppoTranslationService/OppoTranslationService.apk` | 45 KB | OnePlus/ColorOS stock extra app |
-| REMOVE | `PhoneManager.apk` | `my_stock/priv-app/PhoneManager/PhoneManager.apk` | 106.8 MB | OnePlus Phone Manager cleaner |
-| KEEP | `SandboxRuntime.apk` | `my_stock/priv-app/SandboxRuntime/SandboxRuntime.apk` | 225 KB | OnePlus/ColorOS stock extra app |
-| KEEP | `SecurityGuard.apk` | `my_stock/priv-app/SecurityGuard/SecurityGuard.apk` | 6.0 MB | OnePlus/ColorOS stock extra app |
+| KEEP | `PhoneManager.apk` | `my_stock/priv-app/PhoneManager/PhoneManager.apk` | 106.8 MB | OnePlus Phone Manager cleaner |
+| REMOVE | `SandboxRuntime.apk` | `my_stock/priv-app/SandboxRuntime/SandboxRuntime.apk` | 225 KB | OnePlus/ColorOS stock extra app |
+| REMOVE | `SecurityGuard.apk` | `my_stock/priv-app/SecurityGuard/SecurityGuard.apk` | 6.0 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `UMS.apk` | `my_stock/priv-app/UMS/UMS.apk` | 88.0 MB | Oplus user management service |
-| REMOVE | `Wallpapers.apk` | `my_stock/priv-app/Wallpapers/Wallpapers.apk` | 87.7 MB | OnePlus live wallpapers pack |
+| KEEP | `Wallpapers.apk` | `my_stock/priv-app/Wallpapers/Wallpapers.apk` | 87.7 MB | OnePlus live wallpapers pack |
 | REMOVE | `dmp.apk` | `my_stock/priv-app/dmp/dmp.apk` | 61.1 MB | Oplus data mining AI |
-| REMOVE | `MusicFX.apk` | `system/system/priv-app/MusicFX/MusicFX.apk` | 358 KB | Audio equalizer FX app |
-| KEEP | `RsmcSatelliteAuth.apk` | `system_ext/app/RsmcSatelliteAuth/RsmcSatelliteAuth.apk` | 37 KB | OnePlus cloud messaging push |
+| KEEP | `MusicFX.apk` | `system/system/priv-app/MusicFX/MusicFX.apk` | 358 KB | Audio equalizer FX app |
+| REMOVE | `RsmcSatelliteAuth.apk` | `system_ext/app/RsmcSatelliteAuth/RsmcSatelliteAuth.apk` | 37 KB | OnePlus cloud messaging push |
 | REMOVE | `DeepThinker.apk` | `system_ext/priv-app/DeepThinker/DeepThinker.apk` | 21.3 MB | Oplus AI behavior engine |
 
 ### Init RC Services (20)
@@ -1377,8 +1377,8 @@
 | REMOVE | `OplusCommercialEngineerMode.apk` | `system_ext/app/OplusCommercialEngineerMode/OplusCommercialEngineerMode.apk` | 27.3 MB | Factory engineering test utility |
 | REMOVE | `OplusEngineerNetwork.apk` | `system_ext/app/OplusEngineerNetwork/OplusEngineerNetwork.apk` | 19.4 MB | Factory engineering test utility |
 | REMOVE | `PostmanService.apk` | `system_ext/app/PostmanService/PostmanService.apk` | 33.3 MB | Oplus feedback & log uploader |
-| REMOVE | `PrintSpooler.apk` | `system_ext/app/PrintSpooler/PrintSpooler.apk` | 8.4 MB | Android print spooler service |
-| REMOVE | `BuiltInPrintService.apk` | `system_ext/priv-app/BuiltInPrintService/BuiltInPrintService.apk` | 7.6 MB | Built-in printer discovery service |
+| KEEP | `PrintSpooler.apk` | `system_ext/app/PrintSpooler/PrintSpooler.apk` | 8.4 MB | Android print spooler service |
+| KEEP | `BuiltInPrintService.apk` | `system_ext/priv-app/BuiltInPrintService/BuiltInPrintService.apk` | 7.6 MB | Built-in printer discovery service |
 | REMOVE | `UpgradeGuide.apk` | `system_ext/priv-app/UpgradeGuide/UpgradeGuide.apk` | 22.4 MB | System upgrade guide service |
 | REMOVE | `VDCService.apk` | `system_ext/priv-app/VDCService/VDCService.apk` | 12.7 MB | Oplus data collection telemetry |
 | REMOVE | `com.qualcomm.location.apk` | `system_ext/priv-app/com.qualcomm.location/com.qualcomm.location.apk` | 820 KB | Qualcomm location (soft-reboot loop) |

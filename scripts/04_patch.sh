@@ -215,11 +215,12 @@ if [[ -f "${PATCHES_DIR}/stub_daemon/oplus_hal_stub" ]]; then
 
   if [[ -d "${INIT_DEST}" ]]; then
     cat > "${INIT_DEST}/98_onclite_hal_stub.rc" <<'EOF'
-# Note: no u:r:su:s0 seclabel so this works on unrooted permissive bring-up builds.
+# Note: u:r:shell:s0 exists on unrooted builds so init permits starting oplus_hal_stub in permissive mode.
 service onclite_oplus_hal_stub /system_ext/bin/oplus_hal_stub
     class core
     user root
     group root system
+    seclabel u:r:shell:s0
     disabled
 
 on post-fs-data
@@ -228,6 +229,17 @@ EOF
     chmod 0644 "${INIT_DEST}/98_onclite_hal_stub.rc"
     log_report "  [INIT] Wrote 98_onclite_hal_stub.rc (0644)"
   fi
+fi
+
+# 7b. Trigger 'nonencrypted' on boot so class main/late_start (including installd) start
+# when /data encryption is disabled (prevents StartPackageManagerService hanging on installd).
+if [[ -d "${INIT_DEST}" ]]; then
+  cat > "${INIT_DEST}/98_onclite_nonencrypted.rc" <<'EOF'
+on boot
+    trigger nonencrypted
+EOF
+  chmod 0644 "${INIT_DEST}/98_onclite_nonencrypted.rc"
+  log_report "  [INIT] Wrote 98_onclite_nonencrypted.rc (0644)"
 fi
 
 # 8. Merge verified runtime XML fixes & native boot fixes
@@ -265,11 +277,12 @@ if [[ -f "${NATIVE_SCRIPT}" ]]; then
 
   if [[ -d "${INIT_DEST}" ]]; then
     cat > "${INIT_DEST}/99_onclite_boot_fixes.rc" <<'EOF'
-# Native ROM boot fixes (settings, OplusGestureReceiver guard, perceptual 60 Hz brightness bridge)
+# Native ROM boot fixes (settings, OplusGestureReceiver guard, perceptual 60 Hz brightness bridge, dim_bl)
 service onclite_boot_fixes /system/bin/sh /system_ext/bin/onclite_boot_fixes.sh
     class late_start
     user root
     group root system shell log
+    seclabel u:r:shell:s0
     oneshot
     disabled
 
@@ -349,7 +362,39 @@ PY
   fi
 fi
 
-# 10. Stage OncliteOos16Hooks.apk if present (optional Vector/LSPosed module)
+# 9b. Bypass 'installkey /data' & encryption=Require/DeleteIfNecessary/Attempt across all .rc files
+# (onclite kernel 4.9.337 lacks fscrypt ioctl -> enablefilecrypto_failed / set_policy_failed)
+HW_INIT_RC="${INIT_DEST}/hw/init.rc"
+if [[ -f "${HW_INIT_RC}" ]]; then
+  if grep -q '^[[:space:]]*installkey[[:space:]]\+/data' "${HW_INIT_RC}"; then
+    sed -i 's|^\([[:space:]]*\)\(installkey[[:space:]]\+/data\)|\1# onclite kernel 4.9.337 lacks fscrypt ioctl: \2|' "${HW_INIT_RC}"
+    log_report "  [INIT] Commented out 'installkey /data' in ${HW_INIT_RC#"${DONOR_FS_DIR}/"}"
+  fi
+  chmod 0644 "${HW_INIT_RC}"
+fi
+
+RC_PATCHED=0
+for rc_root in \
+  "${DONOR_FS_DIR}/system/etc/init" \
+  "${DONOR_FS_DIR}/system_ext/etc/init" \
+  "${DONOR_FS_DIR}/system/system_ext/etc/init" \
+  "${DONOR_FS_DIR}/product/etc/init" \
+  "${DONOR_FS_DIR}/system/product/etc/init" \
+  "${DONOR_FS_DIR}"/my_*/etc/init \
+  "${DONOR_FS_DIR}"/system/my_*/etc/init; do
+  [[ -d "${rc_root}" ]] || continue
+  while IFS= read -r -d '' rc_file; do
+    if grep -qE 'encryption=(Require|DeleteIfNecessary|Attempt)|key=per_boot_ref' "${rc_file}"; then
+      sed -i -E 's/encryption=(Require|DeleteIfNecessary|Attempt)/encryption=None/g; s/[[:space:]]+key=per_boot_ref//g' "${rc_file}"
+      chmod 0644 "${rc_file}"
+      RC_PATCHED=$((RC_PATCHED + 1))
+      log_report "  [INIT] Patched encryption flags -> None in ${rc_file#"${DONOR_FS_DIR}/"}"
+    fi
+  done < <(find "${rc_root}" -type f -name '*.rc' -print0)
+done
+log_report "  [INIT] Total .rc files patched for encryption=None: ${RC_PATCHED}"
+
+# 10. Stage OncliteOos16Hooks.apk if present (optional Vector/LSPosed fallback)
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ -f "${REPO_ROOT}/OncliteOos16Hooks.apk" ]]; then
   EXT_DEST="${DONOR_FS_DIR}/system_ext/etc/onclite_extras"
@@ -358,6 +403,12 @@ if [[ -f "${REPO_ROOT}/OncliteOos16Hooks.apk" ]]; then
   cp -f "${REPO_ROOT}/OncliteOos16Hooks.apk" "${EXT_DEST}/OncliteOos16Hooks.apk"
   chmod 0644 "${EXT_DEST}/OncliteOos16Hooks.apk"
   log_report "  [HOOKS] Staged OncliteOos16Hooks.apk -> ${EXT_DEST#"${DONOR_FS_DIR}/"}/OncliteOos16Hooks.apk"
+fi
+
+# 10b. Deterministic native smali patches (sig bypass + all 4 HookEntry.java hooks).
+# Enabled by default; auto-generates a build-time keystore if ONCLITE_SIGN_KEYSTORE is unset.
+if [[ -f "${REPO_ROOT}/scripts/04e_patch_apks_smali.sh" ]]; then
+  bash "${REPO_ROOT}/scripts/04e_patch_apks_smali.sh" "${DONOR_FS_DIR}" | tee -a "${REPORT_FILE}"
 fi
 
 log_report "=== Patching complete ==="

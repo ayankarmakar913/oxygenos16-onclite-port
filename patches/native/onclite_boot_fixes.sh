@@ -55,6 +55,7 @@ IFS= read -r CUR_BL < "$BL" 2>/dev/null || CUR_BL=0
 [ "$CUR_BL" != "0" ] && echo "$MAPPED" > "$BL" 2>/dev/null || true
 
 # Zero-subshell event-driven 60 Hz brightness bridge (0% CPU idle, dim-safe wake restore)
+# Wrapped in a respawn loop so the bridge recovers if logd restarts.
 LAST="$CUR"
 IS_DIM=0
 
@@ -92,57 +93,78 @@ restore_bl() {
   echo "$MAPPED" > "$BL" 2>/dev/null || true
 }
 
-logcat -T 1 -b main,system -s 'DpcExtImpl[display=0]:D' 'SystemUi--QuickSettings:D' 'PowerManagerService:D' 2>/dev/null | \
-while IFS= read -r line; do
-  case "$line" in
-    *"RECORD:onUpdatePowerState policy:3 state:2 brightness:"*)
-      IS_DIM=0
-      RAW="${line#*brightness:}"
-      VAL="${RAW%% *}"
-      VAL="${VAL%%.*}"
-      VAL="${VAL%%,*}"
-      if clamp_val "$VAL"; then
-        LAST="$CLAMPED"
-        restore_bl
-      fi
-      ;;
-    *"RECORD:onUpdatePowerState policy:0 "*|*"RECORD:onUpdatePowerState policy:1 "*|*"RECORD:onUpdatePowerState policy:2 "*|*"Going to sleep"*|*"Animation finished when screen is off"*)
-      IS_DIM=1
-      ;;
-    *"MSG_SET_TEMPORARY_BRIGHTNESS "*)
-      IS_DIM=0
-      RAW="${line#*MSG_SET_TEMPORARY_BRIGHTNESS }"
-      VAL="${RAW%%.*}"
-      apply_bl "$VAL"
-      ;;
-    *"multi bits setBrightness:"*)
-      IS_DIM=0
-      RAW="${line#*setBrightness: }"
-      VAL="${RAW%% *}"
-      apply_bl "$VAL"
-      ;;
-    *"Animating brightness: hdrBrightness target="*)
-      case "$line" in
-        *"->dim,"*)
-          ;;
-        *"->manual,"*|*"->auto,"*|*"->boost,"*)
-          IS_DIM=0
-          RAW="${line#*brightness from dpc = }"
-          VAL="${RAW%%.*}"
-          apply_bl "$VAL"
-          ;;
-        *)
-          if [ "$IS_DIM" = "0" ]; then
+dim_bl() {
+  DIM_BL=12
+  CUR_BL=""
+  IFS= read -r CUR_BL < "$BL" 2>/dev/null || return
+  [ "$CUR_BL" = "0" ] && return
+  case "$CUR_BL" in
+    ''|*[!0-9]*) return ;;
+  esac
+  # Only dim if currently brighter than DIM_BL; never overwrite LAST.
+  [ "$CUR_BL" -gt "$DIM_BL" ] && echo "$DIM_BL" > "$BL" 2>/dev/null || true
+}
+
+while true; do
+  logcat -T 1 -b main,system -s 'DpcExtImpl[display=0]:D' 'SystemUi--QuickSettings:D' 'PowerManagerService:D' 2>/dev/null | \
+  while IFS= read -r line; do
+    case "$line" in
+      *"RECORD:onUpdatePowerState policy:3 state:2 brightness:"*)
+        IS_DIM=0
+        RAW="${line#*brightness:}"
+        VAL="${RAW%% *}"
+        VAL="${VAL%%.*}"
+        VAL="${VAL%%,*}"
+        if clamp_val "$VAL"; then
+          LAST="$CLAMPED"
+          restore_bl
+        fi
+        ;;
+      *"RECORD:onUpdatePowerState policy:2 "*)
+        IS_DIM=1
+        dim_bl
+        ;;
+      *"RECORD:onUpdatePowerState policy:0 "*|*"RECORD:onUpdatePowerState policy:1 "*|*"Going to sleep"*|*"Animation finished when screen is off"*)
+        IS_DIM=1
+        ;;
+      *"MSG_SET_TEMPORARY_BRIGHTNESS "*)
+        IS_DIM=0
+        RAW="${line#*MSG_SET_TEMPORARY_BRIGHTNESS }"
+        VAL="${RAW%%.*}"
+        apply_bl "$VAL"
+        ;;
+      *"multi bits setBrightness:"*)
+        IS_DIM=0
+        RAW="${line#*setBrightness: }"
+        VAL="${RAW%% *}"
+        apply_bl "$VAL"
+        ;;
+      *"Animating brightness: hdrBrightness target="*)
+        case "$line" in
+          *"->dim,"*)
+            IS_DIM=1
+            dim_bl
+            ;;
+          *"->manual,"*|*"->auto,"*|*"->boost,"*)
+            IS_DIM=0
             RAW="${line#*brightness from dpc = }"
             VAL="${RAW%%.*}"
             apply_bl "$VAL"
-          fi
-          ;;
-      esac
-      ;;
-    *"Waking up from"*|*"ScreenOnUnblocker, onScreenOn"*|*"policy=BRIGHT"*)
-      IS_DIM=0
-      restore_bl
-      ;;
-  esac
+            ;;
+          *)
+            if [ "$IS_DIM" = "0" ]; then
+              RAW="${line#*brightness from dpc = }"
+              VAL="${RAW%%.*}"
+              apply_bl "$VAL"
+            fi
+            ;;
+        esac
+        ;;
+      *"Waking up from"*|*"ScreenOnUnblocker, onScreenOn"*|*"policy=BRIGHT"*)
+        IS_DIM=0
+        restore_bl
+        ;;
+    esac
+  done
+  sleep 2
 done

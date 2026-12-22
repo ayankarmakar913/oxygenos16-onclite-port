@@ -1,177 +1,165 @@
-# Ultra-aggressive bare-bones debloat list for OxygenOS 16 (CPH2621) -> Redmi Y3 (onclite)
-# Populated from real CPH2621_16.0.5.1301(EX01) Pass 1 inventory (run 50582857174).
+# OxygenOS 16 (CPH2621) -> Redmi Y3 (onclite) — Debloat List (From Scratch)
+# Replaces previous aggressive strip list completely.
 #
-# Syntax:
-#   - Lines starting with '#' are comments.
-#   - partition:relative/path  -> removes exact path (bypasses glob guard intentionally) or
-#                                 glob inside that partition (respects guard).
-#   - file-ext:<ext>           -> removes matching model files inside my_product, my_stock,
-#                                 product, system_ext.
-#   - BareName / *Glob*        -> matched case-insensitively inside app/, priv-app/, del-app/,
-#                                 preload/, overlay/ (shielded by core keep-list in 03_debloat.sh).
+# KEPT AS SYSTEM APPS:
+#   - All Group 1 core system / boot-critical APKs, overlays, framework resources, init services
+#   - GoogleDialer, Messages, LatinImeGoogle, Wellbeing, SpeechServicesByGoogle,
+#     GoogleRestore, PrintSpooler, BuiltInPrintService
+#   - OppoGallery2, FileManager, Contacts, Clock, Calculator2, Screenshot,
+#     OplusScreenRecorder, NewSoundRecorder*, OppoNote2*, OppoWeather2,
+#     OppoWeatherService, VideoGallery, PhoneManager, OppoCompass2, MusicFX,
+#     OplusSecurityKeyboard (*moved from my_stock/del-app -> my_stock/app by 04b)
+#   - FileEncryption, KeKeUserCenter, BackupAndRestore*, OShare (priv-app),
+#     OPSynergy (priv-app), SmartSideBar, HeyCast, Aod, OPWidget*, GlobalSearch,
+#     WallpaperChooser, Wallpapers, Pictorial*, OplusGames, OPBreathMode*,
+#     MyDevices, AIWriter, OppoTranslationService
+#   - LineageOS Aperture (replaces removed OplusCamera; staged by 04b if available)
 #
-# KEPT INTACT (boot-critical & requested bare-bones core):
-#   - OS/UI: SystemUI, Settings, SettingsProvider, framework, OplusLauncher, Keyguard,
-#            PackageInstaller, PermissionController, DocumentsUI, Clock,
-#            Screenshot, OplusBootReg, SetupWizard, WebViewGoogle64, TrichromeLibrary64,
-#            LatinImeGoogle (only keyboard), Qualcomm/Adreno libs, RIL/TeleService/Telecom/IMS,
-#            ContactsProvider, CalendarProvider, MmsService, Wi-Fi/BT/NFC.
-#   - Core Google (Play Store only): GmsCore, GoogleServicesFramework, Phonesky,
-#                                    GoogleExtServices, GoogleExtShared, GooglePartnerSetup.
-#   - Single Dialer / Contacts / Messages: GoogleDialer (+ InCallUI), GoogleContacts, Messages.
+# KEPT AS UNINSTALLABLE PRELOADED APPS (my_stock/del-app/):
+#   - AssistantScreen (moved from my_stock/app -> my_stock/del-app by 04b)
+#   - BeaconLink (moved from my_stock/app -> my_stock/del-app by 04b)
+#   - OppoTranslation (kept in my_stock/del-app)
 
 # ---------------------------------------------------------------------------
-# 1. Verified AOD & Optical UDFPS Paths (CPH2621)
+# 1. Non-Core / Duplicate Google Apps (Play Store downloadable)
 # ---------------------------------------------------------------------------
-my_stock:app/Aod
-my_product:etc/extension/feature_aod.xml
-*Aod*
-*AOD*
-*Udfps*
-*OnScreenFingerprint*
-*OpticalFingerprint*
+my_product:app/CalendarGoogle
+my_product:app/Chrome64
+my_product:app/GPay3
+my_product:app/Gmail2
+my_product:app/GoogleContacts
+my_product:app/GoogleLens
+my_product:app/GoogleWallet
+my_product:app/Maps
+my_product:app/Meet
+my_product:app/Photos
+my_product:app/YouTube
+my_product:priv-app/GoogleFiles
+my_product:app/GoogleAssistantShell
+my_product:app/talkback
+my_product:del-app-pre/Drive
+my_product:del-app-pre/Drive_del
+my_stock:del-app/Drive
+my_stock:del-app/Drive_del
+my_product:app/GoogleFindMyDevice
+my_product:priv-app/GoogleFindMyDevice
+my_product:app/GoogleFitbit
+my_product:priv-app/GoogleFitbit
+my_product:app/GoogleHome
+my_product:priv-app/GoogleHome
+my_product:app/GoogleOne
+my_product:priv-app/GoogleOne
+my_product:del-app-pre/Videos
+my_product:del-app-pre/Videos_del
+my_stock:del-app/Videos
+my_stock:del-app/Videos_del
+my_product:del-app-pre/YTMusic
+my_product:del-app-pre/YTMusic_del
+my_stock:del-app/YTMusic
+my_stock:del-app/YTMusic_del
+my_product:priv-app/AndroidAutoStub
+my_product:priv-app/FamilyLinkParentalControls
+my_product:priv-app/GoogleOneTimeInitializer
+my_product:priv-app/GoogleVelvet_CTS
+my_stock:app/ChromePartnerProvider
+my_product:non_overlay/priv-app/GoogleFeedback
+product:app/DeviceStatisticsService
+product:app/com.google.mainline.telemetry
 
 # ---------------------------------------------------------------------------
-# 2. Large AI / LLM / NPU Subsystems & Model Files (CPH2621 verified)
+# 2. On-Device AI Engines (RAM & storage savers for 2-3 GB RAM devices)
 # ---------------------------------------------------------------------------
-file-ext:onnx
-file-ext:gguf
-my_product:etc/aisubsystem
+my_product:app/AONService
 my_product:priv-app/AndroidSystemIntelligence_Features
 my_product:priv-app/PrivateComputeServices
-my_product:app/AONService
-my_stock:priv-app/AIUnit
 my_stock:app/AIMemory
-my_stock:app/AIWriter
 my_stock:app/OcrScanner
-my_stock:priv-app/dmp
-my_stock:priv-app/GlobalSearch
-my_stock:app/SmartSideBar
-my_stock:app/SmartEngine
-my_stock:priv-app/Metis
 my_stock:non_overlay/app/OBrain
+my_stock:priv-app/AIUnit
+my_stock:priv-app/Metis
+my_stock:priv-app/dmp
 system_ext:priv-app/DeepThinker
 
 # ---------------------------------------------------------------------------
-# 3. Wallpapers, Themes & Preload Folders (CPH2621 verified)
+# 3. Promotional, Store & Third-Party Preloads
 # ---------------------------------------------------------------------------
-my_product:media/theme
-my_stock:priv-app/Wallpapers
-system:system/app/WallpaperBackup
-my_product:del-app-pre/*
-my_stock:del-app/*
-
-# ---------------------------------------------------------------------------
-# 4. OnePlus / Oplus / HeyTap Non-Core Apps & Account/Synergy Extras (verified)
-# ---------------------------------------------------------------------------
-my_stock:priv-app/OppoGallery2
-my_stock:priv-app/VideoGallery
-my_stock:app/Browser
-my_stock:priv-app/OplusGames
-my_stock:priv-app/PhoneManager
-my_stock:app/StdSP
+my_product:app/Facebook
+my_product:app/Facebook-appmanager
+my_product:priv-app/Facebook-installer
+my_product:priv-app/Facebook-services
+my_stock:app/Facebook
 my_stock:priv-app/LinktoWindows
-my_stock:priv-app/UMS
-my_stock:priv-app/OPSynergy
-my_stock:priv-app/AccessoryFramework
-my_stock:priv-app/KeKeUserCenter
-my_stock:app/ColorDirectService
-my_stock:app/OppoWeather2
-my_stock:app/OppoWeatherService
-my_stock:app/OppoCompass2
-my_stock:priv-app/OplusScreenRecorder
-my_stock:app/ColorAccessibilityAssistant
-my_stock:app/AssistantScreen
-my_stock:app/FileManager
-my_stock:app/ChildrenSpace
-my_stock:app/FloatAssistant
-my_stock:app/BeaconLink
+my_stock:del-app/EAOnePlusStore
+my_stock:del-app/OPForum
 my_stock:priv-app/OPMemberShip
-my_stock:app/Melody
-my_stock:app/MCS
-my_stock:priv-app/MyDevices
-my_stock:app/OplusOperationManual
-my_stock:priv-app/OShare
-my_stock:app/Calculator2
-my_stock:priv-app/ContentPortal
-my_stock:app/SceneMode
-my_stock:app/ambientalert
-my_stock:app/SecurePay
-my_stock:priv-app/HeyCast
-my_stock:priv-app/DCS
-
-# Duplicate Contacts app (keeping my_product/app/GoogleContacts + ContactsProvider)
-my_stock:priv-app/Contacts
+my_product:app/clouddpc
 
 # ---------------------------------------------------------------------------
-# 5. Telemetry, Diagnostics, Print, Factory Test & OTA Apps (verified)
+# 4. OnePlus Bloatware & Unneeded Extras
 # ---------------------------------------------------------------------------
-system_ext:app/PostmanService
-system_ext:app/OplusCommercialEngineerCamera
 my_product:app/OplusCamera
-my_product:overlay/OplusCameraBigBallConfigOverlay
-system_ext:priv-app/com.qualcomm.location
-system_ext:app/BTtestmode
-system_ext:app/Olc
-system_ext:app/OplusQualityProtect
-system_ext:app/SAUHelper
-system_ext:app/SystemAppUpdateService
-system_ext:app/NfcEngineerTest
-system_ext:app/OTrace
+my_stock:app/Browser
 my_stock:app/ARCore
+my_stock:app/COSA
+my_stock:app/ChildrenSpace
+my_stock:app/ColorAccessibilityAssistant
+my_stock:app/ColorDirectService
+my_stock:app/Colorx
+my_stock:app/FloatAssistant
+my_stock:app/LocationProxy
+my_stock:app/MCS
+my_stock:app/MSPService
+my_stock:app/Melody
+my_stock:app/OpenCapabilityService
+my_stock:app/OplusOperationManual
 my_stock:app/OplusPhoneActivation
 my_stock:app/RomUpdate
-my_stock:priv-app/Cota
-product:app/com.google.mainline.telemetry
-system:system/app/Traceur
-my_product:overlay/GmsConfigOverlayASI_Features
-my_product:overlay/OplusAiConfigOverlayCircleToSearch
-my_product:overlay/OplusAiConfigOverlayCommon
-my_product:overlay/SystemUIFingerprintRes_*
-system_ext:app/OplusCommercialEngineerMode
-system_ext:app/OplusEngineerNetwork
-system_ext:app/LogKit
-system_ext:app/CrashBox
-system_ext:app/Athena
-system_ext:priv-app/UpgradeGuide
-system_ext:priv-app/VDCService
-system_ext:app/OTA
-system_ext:app/PrintSpooler
-system_ext:priv-app/BuiltInPrintService
-system_ext:app/HealthService
-system_ext:app/NetworkHealthService
-product:app/DeviceStatisticsService
-product:overlay/GoogleHealthFitnessFrameworkOverlay.apk
-product:overlay/NotesRoleEnabled
-system:system/priv-app/MusicFX
+my_stock:app/SceneMode
+my_stock:app/SecurePay
+my_stock:app/SmartEngine
+my_stock:app/StdSP
+my_stock:app/VariUIEngine
+my_stock:app/ambientalert
+my_stock:del-app/RiderMode
+my_stock:priv-app/AccessoryFramework
+my_stock:priv-app/BlackListApp
+my_stock:priv-app/ColorfulEngine
+my_stock:priv-app/ContentPortal
+my_stock:priv-app/DRS
+my_stock:priv-app/DSF
+my_stock:priv-app/DeviceIntegrationService
+my_stock:priv-app/InCallUI
+my_stock:priv-app/LockAssistant
+my_stock:priv-app/MDSService
+my_stock:priv-app/MediaTurbo
+my_stock:priv-app/Omacp
+my_stock:priv-app/SandboxRuntime
+my_stock:priv-app/SecurityGuard
+my_stock:priv-app/UMS
+my_region:app/Instant
+my_region:priv-app/NOTIFICATION
+system_ext:app/RsmcSatelliteAuth
+system:system/app/WallpaperBackup
 system:system/priv-app/BackupRestoreConfirmation
 
 # ---------------------------------------------------------------------------
-# 6. Third-Party Preloads & Non-Core Google Apps (verified)
+# 5. Telemetry, OTA, Debug & Engineering Tools
 # ---------------------------------------------------------------------------
-my_product:priv-app/Facebook-services
-my_product:priv-app/Facebook-installer
-my_product:app/Facebook-appmanager
-my_product:priv-app/GoogleVelvet_CTS
-my_product:app/Maps
-my_product:app/Photos
-my_product:app/Gmail2
-my_product:app/YouTube
-my_product:app/Meet
-my_product:app/SpeechServicesByGoogle
-my_product:app/GPay3
-my_product:app/Chrome64
-my_stock:app/ChromePartnerProvider
-my_product:app/talkback
-my_product:priv-app/GoogleRestore
-my_product:app/CalendarGoogle
-my_product:priv-app/FamilyLinkParentalControls
-my_product:priv-app/GoogleFiles
-my_product:priv-app/Wellbeing
-my_product:app/clouddpc
-my_product:app/GoogleWallet
-my_product:app/GoogleLens
-my_product:app/GoogleAssistantShell
-my_product:priv-app/AndroidAutoStub
-my_product:priv-app/GoogleOneTimeInitializer
-my_product:non_overlay/priv-app/GoogleFeedback
+my_stock:priv-app/Cota
+my_stock:priv-app/DCS
+system:system/app/Traceur
+system_ext:app/Athena
+system_ext:app/CrashBox
+system_ext:app/HealthService
+system_ext:app/LogKit
+system_ext:app/NetworkHealthService
+system_ext:app/NfcEngineerTest
+system_ext:app/OTA
+system_ext:app/OTrace
+system_ext:app/OplusCommercialEngineerCamera
+system_ext:app/OplusCommercialEngineerMode
+system_ext:app/OplusEngineerNetwork
+system_ext:app/PostmanService
+system_ext:priv-app/UpgradeGuide
+system_ext:priv-app/VDCService
+system_ext:priv-app/com.qualcomm.location

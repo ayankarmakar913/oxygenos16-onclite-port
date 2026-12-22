@@ -133,6 +133,63 @@ else
   log "[SYMLINK-CHECK] 0 broken symlinks under /system/my_*"
 fi
 
+# ---------------------------------------------------------------------------
+# App placement: promote KEEP del-apps to system app/, move uninstallable
+# apps to my_stock/del-app/, and stage LineageOS Aperture if available.
+# ---------------------------------------------------------------------------
+MY_STOCK_APP="${SYS_INNER}/my_stock/app"
+MY_STOCK_DEL="${SYS_INNER}/my_stock/del-app"
+mkdir -p "${MY_STOCK_APP}" "${MY_STOCK_DEL}"
+
+# Promote these 6 from my_stock/del-app -> my_stock/app so they stay system apps
+for app in NewSoundRecorder OppoNote2 OPWidget BackupAndRestore Pictorial OPBreathMode; do
+  if [[ -d "${MY_STOCK_DEL}/${app}" && ! -d "${MY_STOCK_APP}/${app}" ]]; then
+    mv "${MY_STOCK_DEL}/${app}" "${MY_STOCK_APP}/${app}"
+    find "${MY_STOCK_APP}/${app}" -type d -exec chmod 0755 {} +
+    find "${MY_STOCK_APP}/${app}" -type f -exec chmod 0644 {} +
+    log "[APP-PROMOTE] my_stock/del-app/${app} -> my_stock/app/${app}"
+  fi
+done
+
+# Ensure these 3 are staged in my_stock/del-app as uninstallable preloaded user apps
+# (OOS16 scans /my_stock/del-app -> /system/my_stock/del-app on first boot into /data)
+for app in AssistantScreen BeaconLink OppoTranslation; do
+  if [[ -d "${MY_STOCK_APP}/${app}" && ! -d "${MY_STOCK_DEL}/${app}" ]]; then
+    mv "${MY_STOCK_APP}/${app}" "${MY_STOCK_DEL}/${app}"
+    find "${MY_STOCK_DEL}/${app}" -type d -exec chmod 0755 {} +
+    find "${MY_STOCK_DEL}/${app}" -type f -exec chmod 0644 {} +
+    log "[DEL-APP] my_stock/app/${app} -> my_stock/del-app/${app}"
+  elif [[ -d "${MY_STOCK_DEL}/${app}" ]]; then
+    log "[DEL-APP] Verified ${app} present in my_stock/del-app/"
+  else
+    log "[DEL-APP-WARN] ${app} not found in my_stock/app/ or my_stock/del-app/"
+  fi
+done
+
+# Stage LineageOS Aperture as stock system camera (replacing removed OplusCamera)
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APERTURE_DEST="${SYS_INNER}/product/app/Aperture"
+APERTURE_SRC=""
+for cand in \
+  "${REPO_ROOT}/patches/aperture/Aperture.apk" \
+  "${REPO_ROOT}/overlays/product/Aperture.apk" \
+  "${WORK_DIR}/base_fs/product/app/Aperture/Aperture.apk" \
+  "${WORK_DIR}/base_fs/system/product/app/Aperture/Aperture.apk"; do
+  if [[ -f "${cand}" ]]; then
+    APERTURE_SRC="${cand}"
+    break
+  fi
+done
+if [[ -n "${APERTURE_SRC}" ]]; then
+  mkdir -p "${APERTURE_DEST}"
+  cp -f "${APERTURE_SRC}" "${APERTURE_DEST}/Aperture.apk"
+  chmod 0755 "${APERTURE_DEST}"
+  chmod 0644 "${APERTURE_DEST}/Aperture.apk"
+  log "[CAMERA] Staged LineageOS Aperture from ${APERTURE_SRC} -> /system/product/app/Aperture/Aperture.apk"
+else
+  log "[CAMERA-WARN] LineageOS Aperture.apk not found in repo or base_fs! Place it at patches/aperture/Aperture.apk"
+fi
+
 # Ensure executable bits on critical binaries (defensive check)
 for bin_dir in "${SYS_INNER}/bin" "${SYS_INNER}/xbin" "${SYS_INNER}/system_ext/bin" "${SYS_INNER}/product/bin"; do
   if [[ -d "${bin_dir}" ]]; then
@@ -176,6 +233,19 @@ append_fc() {
 append_fc "${SYS_INNER}/etc/selinux/plat_file_contexts"
 append_fc "${SYS_INNER}/system_ext/etc/selinux/system_ext_file_contexts"
 append_fc "${SYS_INNER}/product/etc/selinux/product_file_contexts"
+
+# Explicit overrides (LAST-match-wins) for onclite bind-mounted BPF replacements
+# and oplus_hal_stub so init permits launching them from u:r:init:s0.
+cat >> "${MERGED_FC}" <<'EOF'
+/system/bin/netbpfload_onclite                  u:object_r:bpfloader_exec:s0
+/system/lib64/libnetd_updatable_onclite\.so     u:object_r:system_lib_file:s0
+/system/system_ext/bin/oplus_hal_stub           u:object_r:shell_exec:s0
+/system/system_ext/bin/onclite_boot_fixes\.sh   u:object_r:shell_exec:s0
+/system/etc/init/98_onclite_nonencrypted\.rc    u:object_r:system_file:s0
+/system/etc/init/99_onclite_boot_fixes\.rc      u:object_r:system_file:s0
+/system/framework/services\.jar                 u:object_r:system_file:s0
+/system/framework/framework\.jar                u:object_r:system_file:s0
+EOF
 
 # Strip blank lines while keeping fallback rules FIRST and official plat/system_ext/product rules
 # AFTER them (libselinux / erofs-utils / 05_repack.sh all apply LAST-match-wins).

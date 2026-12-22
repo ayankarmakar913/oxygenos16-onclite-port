@@ -118,6 +118,18 @@ IFS= read -r CUR_BL < "$BL" 2>/dev/null || CUR_BL=0
     echo "$MAPPED" > "$BL" 2>/dev/null || true
   }
 
+  dim_bl() {
+    DIM_BL=12
+    CUR_BL=""
+    IFS= read -r CUR_BL < "$BL" 2>/dev/null || return
+    [ "$CUR_BL" = "0" ] && return
+    case "$CUR_BL" in
+      ''|*[!0-9]*) return ;;
+    esac
+    # Only dim if currently brighter than DIM_BL; never overwrite LAST.
+    [ "$CUR_BL" -gt "$DIM_BL" ] && echo "$DIM_BL" > "$BL" 2>/dev/null || true
+  }
+
   logcat -T 1 -b main,system -s 'DpcExtImpl[display=0]:D' 'SystemUi--QuickSettings:D' 'PowerManagerService:D' 2>/dev/null | \
   while IFS= read -r line; do
     case "$line" in
@@ -132,7 +144,11 @@ IFS= read -r CUR_BL < "$BL" 2>/dev/null || CUR_BL=0
           restore_bl
         fi
         ;;
-      *"RECORD:onUpdatePowerState policy:0 "*|*"RECORD:onUpdatePowerState policy:1 "*|*"RECORD:onUpdatePowerState policy:2 "*|*"Going to sleep"*|*"Animation finished when screen is off"*)
+      *"RECORD:onUpdatePowerState policy:2 "*)
+        IS_DIM=1
+        dim_bl
+        ;;
+      *"RECORD:onUpdatePowerState policy:0 "*|*"RECORD:onUpdatePowerState policy:1 "*|*"Going to sleep"*|*"Animation finished when screen is off"*)
         IS_DIM=1
         ;;
       *"MSG_SET_TEMPORARY_BRIGHTNESS "*)
@@ -150,6 +166,8 @@ IFS= read -r CUR_BL < "$BL" 2>/dev/null || CUR_BL=0
       *"Animating brightness: hdrBrightness target="*)
         case "$line" in
           *"->dim,"*)
+            IS_DIM=1
+            dim_bl
             ;;
           *"->manual,"*|*"->auto,"*|*"->boost,"*)
             IS_DIM=0

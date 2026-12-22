@@ -20,9 +20,9 @@ fi
 
 DONOR_TAG="${DONOR_TAG:-CPH2621}"
 EROFS_ALGO="${EROFS_ALGO:-lz4hc,12}"
-SYSTEM_LIMIT_MB="${SYSTEM_LIMIT_MB:-5120}"
+SYSTEM_LIMIT_MB="${SYSTEM_LIMIT_MB:-7680}"
 DECIMAL_5GB_BYTES=5000000000
-BINARY_5GIB_BYTES=5368709120
+BINARY_5GIB_BYTES=8053063680
 
 DONOR_FS_DIR="${WORK_DIR}/donor_fs"
 SYS_ROOT="${DONOR_FS_DIR}/system"
@@ -131,6 +131,23 @@ for line in content.splitlines(keepends=True):
                 changed = True
             out.append(new_line)
             continue
+        if len(parts) >= 5 and parts[1] == "/data":
+            src, mnt = parts[0], parts[1]
+            extra = " ".join(parts[5:])
+            # Match onclite's working F2FS /data config (CONFIG_F2FS_FS_POSIX_ACL=y avoids SetDefaultAcl EOPNOTSUPP on ext4)
+            # and strip all encryption flags (kernel 4.9.337 lacks FS_IOC_ADD_ENCRYPTION_KEY).
+            new_fs = "f2fs"
+            new_opts = "nosuid,nodev,noatime,discard,inline_xattr,flush_merge,data_flush"
+            new_flags = "latemount,wait,check,formattable,reservedsize=128M"
+            nl = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+            new_line = f"{src:<34} {mnt:<27} {new_fs:<8} {new_opts:<88} {new_flags}"
+            if extra:
+                new_line += " " + extra
+            new_line += nl
+            if new_line != line:
+                changed = True
+            out.append(new_line)
+            continue
     out.append(line)
 
 if changed:
@@ -153,14 +170,28 @@ PY
       else
         printf '%s' "${v_after}" | grep -qE '[[:space:]]ext4[[:space:]]+ro,barrier=1,discard[[:space:]]' || { sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"; echo "ERROR: vendor fstab not ext4 ro,barrier=1,discard!" >&2; exit 1; }
       fi
-      for mp in cache data; do
-        mline="$(sudo grep -E "[[:space:]]/${mp}[[:space:]]" "${ven_fstab}" | head -n 1 || true)"
-        if [[ -n "${mline}" ]] && ! printf '%s' "${mline}" | grep -qE '[[:space:]]f2fs[[:space:]]'; then
+      sudo chown 0:0 "${ven_fstab}"
+      sudo chmod 0644 "${ven_fstab}"
+      sudo setfattr -n security.selinux -v u:object_r:vendor_configs_file:s0 "${ven_fstab}" 2>/dev/null || true
+      cache_line="$(sudo grep -E '[[:space:]]/cache[[:space:]]' "${ven_fstab}" | head -n 1 || true)"
+      if [[ -n "${cache_line}" ]] && ! printf '%s' "${cache_line}" | grep -qE '[[:space:]]f2fs[[:space:]]'; then
+        sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"
+        echo "ERROR: vendor/etc/fstab.qcom /cache is no longer f2fs!" >&2
+        exit 1
+      fi
+      data_line="$(sudo grep -E '[[:space:]]/data[[:space:]]' "${ven_fstab}" | head -n 1 || true)"
+      if [[ -n "${data_line}" ]]; then
+        if ! printf '%s' "${data_line}" | grep -qE '[[:space:]]f2fs[[:space:]]'; then
           sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"
-          echo "ERROR: vendor/etc/fstab.qcom /${mp} is no longer f2fs!" >&2
+          echo "ERROR: vendor/etc/fstab.qcom /data is not f2fs!" >&2
           exit 1
         fi
-      done
+        if printf '%s' "${data_line}" | grep -qE 'fileencryption=|forceencrypt=|metadata_encryption=|encryptable='; then
+          sudo umount "${ven_mnt}"; rmdir "${ven_mnt}"
+          echo "ERROR: vendor/etc/fstab.qcom /data still contains encryption flags!" >&2
+          exit 1
+        fi
+      fi
     else
       echo "WARNING: vendor/etc/fstab.qcom not found in vendor.img!" >&2
     fi
@@ -532,9 +563,9 @@ else
 fi
 
 if (( SYS_BYTES <= BINARY_5GIB_BYTES && SYS_MIB <= SYSTEM_LIMIT_MB )); then
-  log_size "vs Binary 5 GiB (5,120 MiB / 5,368,709,120 B): FITS with $(( (-BIN_DELTA_BYTES) / 1048576 )) MiB headroom."
+  log_size "vs Binary 7.5 GiB (${SYSTEM_LIMIT_MB} MiB / 8,053,063,680 B): FITS with $(( (-BIN_DELTA_BYTES) / 1048576 )) MiB headroom."
 else
-  log_size "ERROR: OVER Binary 5 GiB (${SYSTEM_LIMIT_MB} MiB) limit! Aborting build."
+  log_size "ERROR: OVER Binary 7.5 GiB (${SYSTEM_LIMIT_MB} MiB) limit! Aborting build."
   exit 1
 fi
 

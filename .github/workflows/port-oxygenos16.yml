@@ -114,8 +114,25 @@ jobs:
             jq \
             curl \
             python3 \
-            ca-certificates
+            ca-certificates \
+            default-jdk-headless \
+            zipalign \
+            apksigner
           sudo apt-get install -y --no-install-recommends secilc attr || true
+
+          # Install baksmali & smali 3.0.9 fat JARs for Android 16 DEX v40/v41 patching (scripts/04e_patch_apks_smali.sh)
+          if ! command -v baksmali >/dev/null 2>&1 || ! command -v smali >/dev/null 2>&1; then
+            sudo mkdir -p /usr/local/lib /usr/local/bin
+            sudo curl -fsSL -o /usr/local/lib/baksmali.jar \
+              "https://github.com/baksmali/smali/releases/download/3.0.9/baksmali-3.0.9-fat.jar"
+            sudo curl -fsSL -o /usr/local/lib/smali.jar \
+              "https://github.com/baksmali/smali/releases/download/3.0.9/smali-3.0.9-fat.jar"
+            printf '#!/bin/sh\nexec java -jar /usr/local/lib/baksmali.jar "$@"\n' | sudo tee /usr/local/bin/baksmali >/dev/null
+            printf '#!/bin/sh\nexec java -jar /usr/local/lib/smali.jar "$@"\n' | sudo tee /usr/local/bin/smali >/dev/null
+            sudo chmod 0755 /usr/local/bin/baksmali /usr/local/bin/smali
+            baksmali --version
+            smali --version
+          fi
 
           # Try installing lpunpack/lpmake from apt if available; fall back to prebuilt static binaries
           if ! command -v lpunpack >/dev/null 2>&1 || ! command -v lpmake >/dev/null 2>&1; then
@@ -309,7 +326,7 @@ jobs:
           UPLOAD_TARGET: ${{ inputs.upload_target }}
           REPACK_FS: ${{ inputs.repack_fs }}
           EROFS_ALGO: ${{ inputs.erofs_algo }}
-          SYSTEM_LIMIT_MB: '5120'
+          SYSTEM_LIMIT_MB: '7680'
         run: |
           set -euo pipefail
           DONOR_BASE="$(basename "${DONOR_PATH}")"
