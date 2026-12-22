@@ -132,7 +132,7 @@ patch_target() {
     local dname
     dname="$(basename "${dex}" .dex)"
     local smali_dir="${tmp}/smali_${dname}"
-    baksmali d -a 36 "${dex}" -o "${smali_dir}"
+    baksmali d -a 35 "${dex}" -o "${smali_dir}"
     if python3 - "${patch_id}" "${smali_dir}" <<'PY'
 import os, re, sys
 
@@ -273,7 +273,7 @@ elif patch_id == "launcher":
 sys.exit(0 if changed else 1)
 PY
     then
-      smali a -a 36 "${smali_dir}" -o "${dex}"
+      smali a -a 35 "${smali_dir}" -o "${dex}"
       modified=1
       echo "  [SMALI] Patched ${file_name} (${dname}.dex, rule=${patch_id})"
     fi
