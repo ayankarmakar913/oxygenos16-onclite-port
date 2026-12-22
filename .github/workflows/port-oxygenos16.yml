@@ -269,8 +269,13 @@ jobs:
               echo "ERROR: No successful run found for ${wf} and no URL provided for ${zip_name}!" >&2
               return 1
             fi
-            gh run download "${run_id}" --name "${art}" --dir "${PREBOOT_STAGE}"
-            [[ -f "${PREBOOT_STAGE}/${zip_name}" ]] || { echo "ERROR: Artifact '${art}' did not contain ${zip_name}!" >&2; return 1; }
+            local art_dir="${PREBOOT_STAGE}/${art}"
+            rm -rf "${art_dir}"
+            mkdir -p "${art_dir}"
+            gh run download "${run_id}" --name "${art}" --dir "${art_dir}"
+            [[ -f "${art_dir}/${zip_name}" ]] || { echo "ERROR: Artifact '${art}' did not contain ${zip_name}!" >&2; return 1; }
+            mv -f "${art_dir}/${zip_name}" "${PREBOOT_STAGE}/${zip_name}"
+            rm -rf "${art_dir}"
           }
           fetch_preboot_zip "OOS16_CPH2621_onclite_EXT4_APEX_patch.zip" "${APEX_PATCH_URL}" "convert-erofs-apex.yml" "oos16-ext4-apex-patch"
           fetch_preboot_zip "OOS16_CPH2621_onclite_32BIT_HAL_patch.zip" "${PATCH32_URL}" "build-32bit-patch.yml" "oos16-32bit-hal-patch"
