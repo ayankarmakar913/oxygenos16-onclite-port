@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="label" format="reference|string" />
+    <attr name="name" format="string" />
+    <attr name="value" format="string|integer|boolean|float|color" />
+    <attr name="resource" format="reference" />
+    <attr name="allowBackup" format="boolean" />
+    <attr name="minSdkVersion" format="integer|string" />
+    <attr name="targetSdkVersion" format="integer|string" />
+    <attr name="versionCode" format="integer" />
+    <attr name="versionName" format="string" />
+</resources>

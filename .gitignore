@@ -35,3 +35,13 @@ rclone.conf
 .env
 *.pem
 *.key
+*.jks
+*.keystore
+*.idsig
+
+# Xposed module build intermediates (keep source stubs)
+xposed_hook/build/classes/
+xposed_hook/build/classes_stubs/
+xposed_hook/build/dex/
+xposed_hook/build/*.apk
+xposed_hook/build/*.zip

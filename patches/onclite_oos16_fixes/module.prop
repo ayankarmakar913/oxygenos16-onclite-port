@@ -1,0 +1,6 @@
+id=onclite_oos16_fixes
+name=onclite OOS16 Fixes
+version=v3.1
+versionCode=13
+author=onclite-oos16-port
+description=Systemless fixes for Redmi Y3 (onclite) OxygenOS 16: zero-wait Oplus AIDL stub daemon, long-press Power menu, Oplus cutout/corner transparent RRO, 64-bit mediaserver, zero-subshell 60Hz 1..255 brightness bridge with dim-safe wake restore, waterdrop cutout RRO, BT flags + btconfigstore manifest mask + software A2DP audio policy, OplusCamera OCS SDK jars/xml, and missing face/thread HAL feature masks.

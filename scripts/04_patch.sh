@@ -137,6 +137,7 @@ on post-fs-data
     setprop persist.sys.sf.disable_blurs true
     setprop persist.sys.oplus.systemui.dynamic_blur 0
 EOF
+  chmod 0644 "${INIT_DEST}/99_onclite_debug.rc"
   log_report "Wrote init debug hook: ${INIT_DEST#"${DONOR_FS_DIR}/"}/99_onclite_debug.rc"
 fi
 
@@ -149,6 +150,7 @@ if [[ -d "${PATCHES_DIR}/init_fragments" && -d "${INIT_DEST}" ]]; then
   shopt -s nullglob
   for rc_file in "${PATCHES_DIR}/init_fragments/"*.rc; do
     cp -f "${rc_file}" "${INIT_DEST}/"
+    chmod 0644 "${INIT_DEST}/$(basename "${rc_file}")"
     log_report "  [INIT] Copied $(basename "${rc_file}") -> ${INIT_DEST#"${DONOR_FS_DIR}/"}/"
   done
   shopt -u nullglob
@@ -178,6 +180,7 @@ if [[ -d "${OVERLAYS_DIR}" ]]; then
   shopt -s nullglob
   for ovl in "${OVERLAYS_DIR}"/*.apk; do
     cp -f "${ovl}" "${OVERLAY_TARGET}/"
+    chmod 0644 "${OVERLAY_TARGET}/$(basename "${ovl}")"
     log_report "  [OVERLAY] Copied $(basename "${ovl}") -> ${OVERLAY_TARGET#"${DONOR_FS_DIR}/"}/"
   done
   shopt -u nullglob
@@ -187,10 +190,174 @@ if [[ -d "${OVERLAYS_DIR}" ]]; then
     ovl_name="$(basename "${ovl_dir}")"
     if [[ -d "${DONOR_FS_DIR}/${ovl_name}" ]]; then
       mkdir -p "${DONOR_FS_DIR}/${ovl_name}/overlay"
-      cp -a "${ovl_dir}/." "${DONOR_FS_DIR}/${ovl_name}/overlay/"
-      log_report "  [OVERLAY] Merged overlays/${ovl_name}/ -> ${ovl_name}/overlay/"
+      # Copy APKs (skip src/ subdirectories cleanly)
+      shopt -s nullglob
+      for apk in "${ovl_dir}/"*.apk; do
+        apk_base="$(basename "${apk}" .apk)"
+        mkdir -p "${DONOR_FS_DIR}/${ovl_name}/overlay/${apk_base}"
+        cp -f "${apk}" "${DONOR_FS_DIR}/${ovl_name}/overlay/${apk_base}/"
+        chmod 0644 "${DONOR_FS_DIR}/${ovl_name}/overlay/${apk_base}/$(basename "${apk}")"
+        log_report "  [OVERLAY] Installed ${ovl_name}/overlay/${apk_base}/$(basename "${apk}")"
+      done
+      shopt -u nullglob
     fi
   done
+fi
+
+# 7. Install oplus_hal_stub daemon (0 ms Binder stub for IOplusProject, IPerformance, ocenter)
+if [[ -f "${PATCHES_DIR}/stub_daemon/oplus_hal_stub" ]]; then
+  STUB_BIN_DIR="${DONOR_FS_DIR}/system_ext/bin"
+  [[ -d "${STUB_BIN_DIR}" ]] || STUB_BIN_DIR="${DONOR_FS_DIR}/system/system_ext/bin"
+  mkdir -p "${STUB_BIN_DIR}"
+  cp -f "${PATCHES_DIR}/stub_daemon/oplus_hal_stub" "${STUB_BIN_DIR}/oplus_hal_stub"
+  chmod 0755 "${STUB_BIN_DIR}/oplus_hal_stub"
+  log_report "  [STUB] Installed oplus_hal_stub -> ${STUB_BIN_DIR#"${DONOR_FS_DIR}/"}/oplus_hal_stub"
+
+  if [[ -d "${INIT_DEST}" ]]; then
+    cat > "${INIT_DEST}/98_onclite_hal_stub.rc" <<'EOF'
+# Note: no u:r:su:s0 seclabel so this works on unrooted permissive bring-up builds.
+service onclite_oplus_hal_stub /system_ext/bin/oplus_hal_stub
+    class core
+    user root
+    group root system
+    disabled
+
+on post-fs-data
+    start onclite_oplus_hal_stub
+EOF
+    chmod 0644 "${INIT_DEST}/98_onclite_hal_stub.rc"
+    log_report "  [INIT] Wrote 98_onclite_hal_stub.rc (0644)"
+  fi
+fi
+
+# 8. Merge verified runtime XML fixes & native boot fixes
+MOD_DIR="${PATCHES_DIR}/onclite_oos16_fixes"
+if [[ -d "${MOD_DIR}/system" ]]; then
+  for rel in \
+    "system_ext/etc/display_brightness_config_default.xml" \
+    "my_product/etc/audio_policy_configuration.xml" \
+    "my_product/etc/permissions/product.feature.android.xml" \
+    "my_product/etc/extension/com.oplus.app-features.xml" \
+    "my_product/etc/extension/feature_com.android.systemui.xml" \
+    "my_stock/etc/permissions/com.oplus.android-features.xml"; do
+    src="${MOD_DIR}/system/${rel}"
+    dst="${DONOR_FS_DIR}/${rel}"
+    if [[ -f "${src}" ]]; then
+      mkdir -p "$(dirname "${dst}")"
+      cp -f "${src}" "${dst}"
+      chmod 0644 "${dst}"
+      log_report "  [FIX-XML] Merged ${rel} (0644)"
+    fi
+  done
+fi
+# Note: vendor/etc XML masks (thread_network.xml, btconfigstore-masked manifest.xml)
+# are applied directly inside base_images/vendor.img by scripts/05_repack.sh.
+
+# 8b. Install clean native boot script (no $MODDIR, no resetprop, no duplicate stub launch) + init trigger
+NATIVE_SCRIPT="${PATCHES_DIR}/native/onclite_boot_fixes.sh"
+if [[ -f "${NATIVE_SCRIPT}" ]]; then
+  SCRIPT_DEST="${DONOR_FS_DIR}/system_ext/bin"
+  [[ -d "${SCRIPT_DEST}" ]] || SCRIPT_DEST="${DONOR_FS_DIR}/system/system_ext/bin"
+  mkdir -p "${SCRIPT_DEST}"
+  cp -f "${NATIVE_SCRIPT}" "${SCRIPT_DEST}/onclite_boot_fixes.sh"
+  chmod 0755 "${SCRIPT_DEST}/onclite_boot_fixes.sh"
+  log_report "  [SCRIPT] Installed native onclite_boot_fixes.sh (0755)"
+
+  if [[ -d "${INIT_DEST}" ]]; then
+    cat > "${INIT_DEST}/99_onclite_boot_fixes.rc" <<'EOF'
+# Native ROM boot fixes (settings, OplusGestureReceiver guard, perceptual 60 Hz brightness bridge)
+service onclite_boot_fixes /system/bin/sh /system_ext/bin/onclite_boot_fixes.sh
+    class late_start
+    user root
+    group root system shell log
+    oneshot
+    disabled
+
+on property:sys.boot_completed=1
+    start onclite_boot_fixes
+EOF
+    chmod 0644 "${INIT_DEST}/99_onclite_boot_fixes.rc"
+    log_report "  [INIT] Wrote 99_onclite_boot_fixes.rc (0644)"
+  fi
+fi
+
+# 9. Apply preboot netd/BPF fixes for kernel 4.9.337 (all 3 bind-mounts on load-bpf-programs)
+PREBOOT_DIR="${PATCHES_DIR}/preboot"
+if [[ -d "${PREBOOT_DIR}" ]]; then
+  BIN_DEST="${DONOR_FS_DIR}/system/system/bin"
+  [[ -d "${BIN_DEST}" ]] || BIN_DEST="${DONOR_FS_DIR}/system/bin"
+  LIB64_DEST="${DONOR_FS_DIR}/system/system/lib64"
+  [[ -d "${LIB64_DEST}" ]] || LIB64_DEST="${DONOR_FS_DIR}/system/lib64"
+  BPF_DEST="${DONOR_FS_DIR}/system/system/etc/bpf_onclite"
+  [[ -d "${DONOR_FS_DIR}/system/system/etc" ]] || BPF_DEST="${DONOR_FS_DIR}/system/etc/bpf_onclite"
+
+  BPF_MOUNTS=()
+  if [[ -f "${PREBOOT_DIR}/netbpfload_onclite" && -d "${BIN_DEST}" ]]; then
+    cp -f "${PREBOOT_DIR}/netbpfload_onclite" "${BIN_DEST}/netbpfload_onclite"
+    chmod 0755 "${BIN_DEST}/netbpfload_onclite"
+    BPF_MOUNTS+=("mount none /system/bin/netbpfload_onclite /apex/com.android.tethering/bin/netbpfload bind")
+    log_report "  [PREBOOT] Installed netbpfload_onclite (0755)"
+  fi
+  if [[ -f "${PREBOOT_DIR}/libnetd_updatable_onclite.so" && -d "${LIB64_DEST}" ]]; then
+    cp -f "${PREBOOT_DIR}/libnetd_updatable_onclite.so" "${LIB64_DEST}/libnetd_updatable_onclite.so"
+    chmod 0644 "${LIB64_DEST}/libnetd_updatable_onclite.so"
+    BPF_MOUNTS+=("mount none /system/lib64/libnetd_updatable_onclite.so /apex/com.android.tethering/lib64/libnetd_updatable.so bind")
+    log_report "  [PREBOOT] Installed libnetd_updatable_onclite.so (0644)"
+  fi
+  if [[ -f "${PREBOOT_DIR}/netd_onclite.o" ]]; then
+    mkdir -p "${BPF_DEST}"
+    cp -f "${PREBOOT_DIR}/netd_onclite.o" "${BPF_DEST}/netd_onclite.o"
+    chmod 0644 "${BPF_DEST}/netd_onclite.o"
+    BPF_MOUNTS+=("mount none /system/etc/bpf_onclite/netd_onclite.o /apex/com.android.tethering/etc/bpf/mainline/netd.o bind")
+    log_report "  [PREBOOT] Installed netd_onclite.o -> ${BPF_DEST#"${DONOR_FS_DIR}/"}/netd_onclite.o (0644)"
+  fi
+
+  if [[ ${#BPF_MOUNTS[@]} -gt 0 ]]; then
+    # Prefer inserting right before 'exec_start bpfloader' inside init.rc to guarantee exact ordering;
+    # fall back to 97_onclite_bpf.rc on load-bpf-programs if init.rc line isn't found.
+    HW_INIT_RC="${INIT_DEST}/hw/init.rc"
+    if [[ -f "${HW_INIT_RC}" ]] && grep -q '^[[:space:]]*exec_start bpfloader' "${HW_INIT_RC}" && ! grep -q 'netd_onclite\.o' "${HW_INIT_RC}"; then
+      python3 - "${HW_INIT_RC}" "${BPF_MOUNTS[@]}" <<'PY'
+import sys
+rc_path = sys.argv[1]
+mounts = [f"    {m}\n" for m in sys.argv[2:]]
+with open(rc_path, "r", encoding="utf-8") as f:
+    lines = f.readlines()
+out = []
+inserted = False
+for line in lines:
+    if not inserted and line.lstrip().startswith("exec_start bpfloader"):
+        out.extend(mounts)
+        inserted = True
+    out.append(line)
+with open(rc_path, "w", encoding="utf-8") as f:
+    f.writelines(out)
+print(f"Inserted {len(mounts)} BPF bind-mount(s) before 'exec_start bpfloader' in {rc_path}")
+PY
+      chmod 0644 "${HW_INIT_RC}"
+      log_report "  [INIT] Patched ${HW_INIT_RC#"${DONOR_FS_DIR}/"} (load-bpf-programs ordering)"
+    elif [[ -d "${INIT_DEST}" ]]; then
+      {
+        echo "on load-bpf-programs"
+        for m in "${BPF_MOUNTS[@]}"; do
+          echo "    ${m}"
+        done
+      } > "${INIT_DEST}/97_onclite_bpf.rc"
+      chmod 0644 "${INIT_DEST}/97_onclite_bpf.rc"
+      log_report "  [INIT] Wrote 97_onclite_bpf.rc on load-bpf-programs (0644)"
+    fi
+  fi
+fi
+
+# 10. Stage OncliteOos16Hooks.apk if present (optional Vector/LSPosed module)
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -f "${REPO_ROOT}/OncliteOos16Hooks.apk" ]]; then
+  EXT_DEST="${DONOR_FS_DIR}/system_ext/etc/onclite_extras"
+  [[ -d "${DONOR_FS_DIR}/system_ext/etc" ]] || EXT_DEST="${DONOR_FS_DIR}/system/system_ext/etc/onclite_extras"
+  mkdir -p "${EXT_DEST}"
+  cp -f "${REPO_ROOT}/OncliteOos16Hooks.apk" "${EXT_DEST}/OncliteOos16Hooks.apk"
+  chmod 0644 "${EXT_DEST}/OncliteOos16Hooks.apk"
+  log_report "  [HOOKS] Staged OncliteOos16Hooks.apk -> ${EXT_DEST#"${DONOR_FS_DIR}/"}/OncliteOos16Hooks.apk"
 fi
 
 log_report "=== Patching complete ==="

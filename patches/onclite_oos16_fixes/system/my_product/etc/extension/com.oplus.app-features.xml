@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<extend_features>
+	<app_feature name="com.android.launcher.gc_when_user_present" args="boolean:true"/>
+	<app_feature name="camera.scene.notify.max.target.mem" args="String:8|2200-12|2600"/>
+	<app_feature name="com.oplus.battery.unsupport_smartcharge_80w"/>
+	<app_feature name="com.android.launcher.DISABLE_USE_NEW_LAYOUT"/>
+	<app_feature name="com.oplus.directservice.aitoolbox_enable" args="boolean:true"/>
+	<app_feature name="com.oplus.wallpapers.wallpaper_blur" args="int:1"/>
+	<app_feature name="com.oplus.wallpapers.wallpaper_matting" args="int:1"/>
+	<app_feature name="com.oplus.wallpapers.livephoto_wallpaper" args="boolean:false"/>
+	<app_feature name="com.oplus.wallpapers.video_wallpaper" args="boolean:false"/>
+	<app_feature name="com.oplus.wallpapers.ai_camera_movement" args="boolean:false"/>
+	<app_feature name="pre.open.camera.from.launcher"/>
+	<app_feature name="os.personalization.theme.inspiration_aod.force_enable_legacy" args="boolean:true"/>
+	<app_feature name="com.android.systemui.disable_clock_crop_mix_color" args="boolean:true"/>
+	<app_feature name="oplus.memory.snapshot_scale" args="String:4-0.7|6-0.7|8-0.7|12-0.7"/>
+	<app_feature name="com.oplus.quick.video.not_support" args="boolean:true"/>
+	<app_feature name="com.oplus.face.rectify.not_support" args="boolean:true"/>
+	<app_feature name="com.oplus.text.qrcode.not_support" args="boolean:true"/>
+	<app_feature name="com.oplus.dirty.lens.notice.not_support" args="boolean:true"/>
+</extend_features>
+<!-- Timestamp 2026-06-23T14:53:51 #1521374 -->

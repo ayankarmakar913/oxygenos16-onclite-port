@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.onclite.overlay.oplus.display"
+    android:versionCode="1"
+    android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36"/>
+    <application android:allowBackup="false" android:extractNativeLibs="false"/>
+    <overlay
+        android:targetPackage="oplus"
+        android:priority="999"
+        android:isStatic="true"/>
+</manifest>

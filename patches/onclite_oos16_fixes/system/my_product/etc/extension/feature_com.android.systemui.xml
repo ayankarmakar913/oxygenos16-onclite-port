@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<extend_features>
+    <!-- indicate if the device is prevented screen nurn -->
+    <app_feature name="com.android.systemui.prevented_screen_burn"/>
+    <!-- indicate if the device will be used dark scrim -->
+    <app_feature name="com.android.systemui.use_dark_scrim"/>
+    <!-- onclite: removed disable_volume_blur and gauss_blur_disabled to allow static/material blur -->
+</extend_features>

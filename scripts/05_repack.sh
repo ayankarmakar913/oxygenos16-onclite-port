@@ -165,6 +165,37 @@ PY
       echo "WARNING: vendor/etc/fstab.qcom not found in vendor.img!" >&2
     fi
 
+    # Apply vendor XML masks in-place to preserve inode + u:object_r:vendor_configs_file:s0 xattr
+    REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    VEN_MASKS_DIR="${REPO_ROOT}/patches/onclite_oos16_fixes/systemless_vendor"
+    for vpair in \
+      "android.hardware.thread_network.xml:etc/permissions/android.hardware.thread_network.xml" \
+      "manifest.xml:etc/vintf/manifest.xml"; do
+      vsrc="${VEN_MASKS_DIR}/${vpair%%:*}"
+      vrel="${vpair#*:}"
+      vdst="${ven_mnt}/${vrel}"
+      if [[ -f "${vsrc}" ]]; then
+        sudo mkdir -p "$(dirname "${vdst}")"
+        if [[ -f "${vdst}" ]]; then
+          sudo python3 - "${vsrc}" "${vdst}" <<'PY'
+import sys
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, "rb") as f:
+    data = f.read()
+with open(dst, "r+b") as f:
+    f.seek(0)
+    f.write(data)
+    f.truncate()
+PY
+        else
+          sudo cp -f "${vsrc}" "${vdst}"
+        fi
+        sudo chmod 0644 "${vdst}"
+        sudo setfattr -h -n security.selinux -v "u:object_r:vendor_configs_file:s0" "${vdst}" 2>/dev/null || true
+        echo "  [VENDOR-MASK] Applied ${vrel} (0644, vendor_configs_file)" | tee -a "${SIZE_REPORT}"
+      fi
+    done
+
     # Strip conflicting nlmsg rules from vendor/etc/selinux/vendor_sepolicy.cil (in-place to preserve xattr)
     ven_cil="${ven_mnt}/etc/selinux/vendor_sepolicy.cil"
     if [[ -f "${ven_cil}" ]]; then

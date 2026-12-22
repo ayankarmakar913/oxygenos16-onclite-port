@@ -35,5 +35,24 @@ ro.product.system.device=onclite
 ro.product.system.model=Redmi Y3
 ro.product.system.name=onclite
 
+# Media (fixes media/mediadrm/mediaextractor crash loop & 5s flags_health_check spam)
+ro.mediaserver.64b.enable=true
+
+# Brightness & display tuning
+sys.oplus.multibrightness=255
+sys.oplus.multibrightness.min=1
+ro.display.underscreen.lightsensor.support=0
+persist.app.brightness.delay=0
+ro.oplus.display.rc.size=48,48,48,48
+
+# Bluetooth feature flags (unsupported on SD632/pronto; force software A2DP)
+ro.bluetooth.leaudio_offload.supported=false
+ro.bluetooth.a2dp_offload.supported=false
+bluetooth.leaudio.dual_bidirection_swb.supported=false
+persist.bluetooth.leaudio_offload.disabled=true
+persist.bluetooth.a2dp_offload.disabled=true
+persist.bluetooth.a2dp.lhdc=false
+persist.sys.oplus.bt.diagnose_tool_on=false
+
 # Initial boot bring-up (remove/tighten once SELinux denials are resolved via logcat/dmesg)
 ro.boot.selinux=permissive

@@ -1,0 +1,13 @@
+<!-- This file is auto-generated.  DO NOT MODIFY. -->
+<permissions>
+    <!-- Haifeng.zhu@AD.Fingerprint.1952414, 2019/06/20, add for fingerpirnt feature -->
+    <feature name="android.hardware.fingerprint" />
+    <feature name="oplus.software.fingerprint.shutter" />
+    <feature name="oplus.typecotg.connection.menu.support" />
+    <!-- Guoliang.Wu@BSP.TP.Function, 2020/12/28, Add for blackgesture -->
+    <feature name="oppo.lcd.first.tp.last.support"/>
+    <!-- Junhao.Liang@ANDROID.BIOMETRICS.1070880, 2018/06/19, Add for closed eye unlock -->
+    <!-- disabled on onclite (no face HAL): <feature name="oppo.face.closeeye.detect" /> -->
+    <!-- disabled on onclite (no face HAL): <feature name="android.hardware.biometrics.face" /> -->
+    <feature name="oplus.software.cropping_effect_for_camry" />
+</permissions>

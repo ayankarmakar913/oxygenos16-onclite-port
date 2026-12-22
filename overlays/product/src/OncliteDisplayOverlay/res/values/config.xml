@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Redmi Y3 / Redmi 7 (onclite) 720x1520 @ 320dpi waterdrop cutout -->
+    <string name="config_mainBuiltInDisplayCutout">M -56,0 C -40,0 -34,12 -28,28 C -22,46 -12,56 0,56 C 12,56 22,46 28,28 C 34,12 40,0 56,0 Z</string>
+    <dimen name="status_bar_height_portrait">64px</dimen>
+    <dimen name="status_bar_height_landscape">48px</dimen>
+    <dimen name="rounded_corner_radius">36px</dimen>
+    <dimen name="rounded_corner_radius_top">36px</dimen>
+    <dimen name="rounded_corner_radius_bottom">36px</dimen>
+    <!-- Linear 1..255 brightness ints matching lcd-backlight max_brightness=255 -->
+    <integer name="config_screenBrightnessSettingMinimum">1</integer>
+    <integer name="config_screenBrightnessSettingMaximum">255</integer>
+    <integer name="config_screenBrightnessSettingDefault">128</integer>
+    <integer name="config_screenBrightnessDim">10</integer>
+</resources>

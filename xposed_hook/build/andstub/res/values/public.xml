@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <public type="attr" name="label" id="0x01010001" />
+    <public type="attr" name="name" id="0x01010003" />
+    <public type="attr" name="value" id="0x01010024" />
+    <public type="attr" name="resource" id="0x01010025" />
+    <public type="attr" name="minSdkVersion" id="0x0101020c" />
+    <public type="attr" name="versionCode" id="0x0101021b" />
+    <public type="attr" name="versionName" id="0x0101021c" />
+    <public type="attr" name="targetSdkVersion" id="0x01010270" />
+    <public type="attr" name="allowBackup" id="0x01010280" />
+</resources>

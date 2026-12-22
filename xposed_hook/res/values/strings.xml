@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">onclite OOS16 Hooks</string>
+    <string name="xposed_desc">Fixes 80% charging limit popup, charging icon, UXDesign ClassCastException, and Recents Clear All on onclite OOS16</string>
+</resources>

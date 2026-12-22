@@ -94,7 +94,7 @@ for part in "${MERGE_PARTS[@]}"; do
 done
 
 # Sanity check top-level system-as-root essentials
-for essential in vendor odm; do
+for essential in vendor odm my_company my_preload my_reserve; do
   if [[ ! -e "${SYS_ROOT}/${essential}" && ! -L "${SYS_ROOT}/${essential}" ]]; then
     mkdir -p "${SYS_ROOT}/${essential}"
     log "[MOUNTPOINT] Created /${essential}"
@@ -103,6 +103,34 @@ done
 if [[ ! -e "${SYS_ROOT}/init" && ! -L "${SYS_ROOT}/init" ]]; then
   ln -s "/system/bin/init" "${SYS_ROOT}/init"
   log "[SYMLINK] /init -> /system/bin/init"
+fi
+
+# Merge stranded my_product/product_overlay/* -> system/system/product/*
+# (Fixes unregistered OplusCamera OCS SDK jars/permissions on non-dynamic A-only layout;
+#  copy without duplicating existing files and preserve 0644/0755 perms.)
+POVL_SRC="${SYS_INNER}/my_product/product_overlay"
+if [[ -d "${POVL_SRC}" ]]; then
+  log "[MERGE-PRODUCT-OVERLAY] Copying my_product/product_overlay/* -> system/system/product/*"
+  cp -rn "${POVL_SRC}/." "${SYS_INNER}/product/"
+  # Normalize permissions (dirs 0755, files 0644)
+  find "${SYS_INNER}/product/etc/permissions" -type f -exec chmod 0644 {} + 2>/dev/null || true
+  find "${SYS_INNER}/product/framework" -type f -exec chmod 0644 {} + 2>/dev/null || true
+  # Also repair malformed XML declarations (e.g. '<? xml' -> '<?xml') in merged permissions XMLs
+  while IFS= read -r -d '' xml; do
+    if grep -qE '^<\?[[:space:]]+xml' "${xml}" 2>/dev/null; then
+      sed -i -E '1s/^<\?[[:space:]]+xml[[:space:]]+version[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]+encoding[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*\?>/<?xml version="\1" encoding="\2"?>/' "${xml}"
+      log "[XML-FIX] Normalized declaration in ${xml#"${SYS_ROOT}"}"
+    fi
+  done < <(find "${SYS_INNER}/product/etc/permissions" -type f -name '*.xml' -print0 2>/dev/null)
+fi
+
+# Defensive broken-symlink check across flattened my_* dirs
+BROKEN_LINKS="$(find "${SYS_INNER}"/my_* -xtype l 2>/dev/null || true)"
+if [[ -n "${BROKEN_LINKS}" ]]; then
+  log "[WARN] Broken symlinks detected under my_*:"
+  echo "${BROKEN_LINKS}" | tee -a "${MERGE_REPORT}"
+else
+  log "[SYMLINK-CHECK] 0 broken symlinks under /system/my_*"
 fi
 
 # Ensure executable bits on critical binaries (defensive check)
@@ -149,8 +177,8 @@ append_fc "${SYS_INNER}/etc/selinux/plat_file_contexts"
 append_fc "${SYS_INNER}/system_ext/etc/selinux/system_ext_file_contexts"
 append_fc "${SYS_INNER}/product/etc/selinux/product_file_contexts"
 
-# Remove duplicate exact patterns (keep first match? Actually sefcontext/erofs matches in order;
-# keep specific plat/system_ext/product rules first, fallbacks last, strip blank lines)
+# Strip blank lines while keeping fallback rules FIRST and official plat/system_ext/product rules
+# AFTER them (libselinux / erofs-utils / 05_repack.sh all apply LAST-match-wins).
 awk 'NF >= 2' "${MERGED_FC}" > "${MERGED_FC}.clean"
 mv "${MERGED_FC}.clean" "${MERGED_FC}"
 log "[FC] Merged file_contexts lines: $(wc -l < "${MERGED_FC}")"

@@ -1,0 +1,19 @@
+=== EROFS -> EXT4 APEX Conversion Report (CPH2621 -> onclite) ===
+APEX                                           Orig(MiB)  New(MiB) Delta(MiB) AVB(KiB) Mode
+------------------------------------------------------------------------------------------------------------
+system_apex/com.android.i18n.apex                  18.36     36.43     +18.07    436.0 apksigner_v1v2_4k
+system_apex/com.android.runtime.apex                4.12      8.43      +4.31    200.0 apksigner_v1v2_4k
+system_apex/com.android.virt.apex                  49.61     84.72     +35.11    844.0 apksigner_v1v2_4k
+system_apex/com.android.crashrecovery.apex          0.26      0.60      +0.34    132.0 apksigner_v1v2_4k
+system_apex/com.android.profiling.apex              0.97      2.15      +1.18    148.0 apksigner_v1v2_4k
+system_ext_apex/com.android.compos.apex             2.13      3.94      +1.81    160.0 apksigner_v1v2_4k
+system_ext_apex/com.android.vndk.v34.apex          11.64     24.06     +12.41    332.0 apksigner_v1v2_4k
+------------------------------------------------------------------------------------------------------------
+TOTAL (7 APEXes)                                   87.09    160.32     +73.23
+Total orig bytes : 91324416
+Total new bytes  : 168112624
+Total delta bytes: +76788208 (+73.23 MiB)
+Max single APEX  : 88834704 B (84.72 MiB)
+Current /system free space : 131.50 MiB
+Projected free after patch : 58.27 MiB
+Budget status: PASS (comfortable >=10 MiB left)

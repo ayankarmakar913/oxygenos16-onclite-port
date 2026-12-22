@@ -54,9 +54,25 @@ on:
         required: false
         type: string
         default: ''
+      apex_patch_url:
+        description: 'Optional URL to OOS16_CPH2621_onclite_EXT4_APEX_patch.zip (auto-downloads latest CI artifact if empty)'
+        required: false
+        type: string
+        default: ''
+      patch32_url:
+        description: 'Optional URL to OOS16_CPH2621_onclite_32BIT_HAL_patch.zip (auto-downloads latest CI artifact if empty)'
+        required: false
+        type: string
+        default: ''
+      sysns_fix_url:
+        description: 'Optional URL to OOS16_CPH2621_onclite_32BIT_SYSNS_fix.zip (auto-downloads latest CI artifact if empty)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: port-oxygenos16-onclite
@@ -216,16 +232,51 @@ jobs:
           rm -rf dl
           df -h
 
-      - name: Step 4 - Debloat, patch, merge A-only system, and patch boot.img cmdline/fstab
+      - name: Step 4 - Debloat, patch, merge A-only system, apply preboot patches, and patch boot.img cmdline/fstab
         env:
+          GH_TOKEN: ${{ github.token }}
           REPACK_FS: ${{ inputs.repack_fs }}
           CUSTOM_KERNEL_URL: ${{ inputs.custom_kernel_url }}
           CUSTOM_BOOT_URL: ${{ inputs.custom_boot_url }}
+          APEX_PATCH_URL: ${{ inputs.apex_patch_url }}
+          PATCH32_URL: ${{ inputs.patch32_url }}
+          SYSNS_FIX_URL: ${{ inputs.sysns_fix_url }}
         run: |
           set -euo pipefail
           bash scripts/03_debloat.sh work configs/debloat_lists/safe_strip.txt
           bash scripts/04_patch.sh work configs/build_prop_overrides.prop patches overlays
           bash scripts/04b_merge_system.sh work
+
+          # Step 4b: Apply EXT4 APEX patch, Closure C 32-bit HAL patch, and 32-bit SYSNS delta
+          PREBOOT_STAGE="work/preboot_zips"
+          mkdir -p "${PREBOOT_STAGE}"
+          fetch_preboot_zip() {
+            local zip_name="$1" url="$2" wf="$3" art="$4"
+            if [[ -f "patches/preboot/${zip_name}" ]]; then
+              cp -f "patches/preboot/${zip_name}" "${PREBOOT_STAGE}/${zip_name}"
+              echo "Using local patches/preboot/${zip_name}"
+              return 0
+            fi
+            if [[ -n "${url}" ]]; then
+              echo "Downloading ${zip_name} from explicit URL..."
+              curl -fL --retry 5 --retry-delay 5 -o "${PREBOOT_STAGE}/${zip_name}" "${url}"
+              return 0
+            fi
+            echo "Downloading latest artifact '${art}' from workflow '${wf}'..."
+            local run_id
+            run_id="$(gh run list --workflow="${wf}" --status=success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+            if [[ -z "${run_id}" ]]; then
+              echo "ERROR: No successful run found for ${wf} and no URL provided for ${zip_name}!" >&2
+              return 1
+            fi
+            gh run download "${run_id}" --name "${art}" --dir "${PREBOOT_STAGE}"
+            [[ -f "${PREBOOT_STAGE}/${zip_name}" ]] || { echo "ERROR: Artifact '${art}' did not contain ${zip_name}!" >&2; return 1; }
+          }
+          fetch_preboot_zip "OOS16_CPH2621_onclite_EXT4_APEX_patch.zip" "${APEX_PATCH_URL}" "convert-erofs-apex.yml" "oos16-ext4-apex-patch"
+          fetch_preboot_zip "OOS16_CPH2621_onclite_32BIT_HAL_patch.zip" "${PATCH32_URL}" "build-32bit-patch.yml" "oos16-32bit-hal-patch"
+          fetch_preboot_zip "OOS16_CPH2621_onclite_32BIT_SYSNS_fix.zip" "${SYSNS_FIX_URL}" "build-32bit-sysns-fix.yml" "oos16-32bit-sysns-fix"
+          REQUIRE_PREBOOT=1 bash scripts/04d_apply_preboot_patches.sh work "${PREBOOT_STAGE}"
+          rm -rf "${PREBOOT_STAGE}"
 
           export REPACK_FS
           export CUSTOM_BOOT_IMG=""
