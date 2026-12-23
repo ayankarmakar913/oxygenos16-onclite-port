@@ -119,6 +119,7 @@ for p in sorted(glob.glob(os.path.join(work_dir, "classes*.dex"))):
             f.write(d)
 FIX_DEX_PY
   (cd "${work_dir}" && zip -q -0 -X -u "${updated}" classes*.dex)
+  python3 "$(dirname "$0")/fix_and_verify_dex_zip.py" "${updated}"
   zipalign -f 4 "${updated}" "${aligned}"
   zipalign -c 4 "${aligned}"
   cp -f "${aligned}" "${jar_path}"
@@ -139,6 +140,7 @@ repack_and_sign_apk() {
 
   cp -f "${apk_path}" "${unsigned}"
   (cd "${work_dir}" && zip -q -0 -u "${unsigned}" classes*.dex)
+  python3 "$(dirname "$0")/fix_and_verify_dex_zip.py" "${unsigned}"
   zipalign -f -p 4 "${unsigned}" "${aligned}"
   apksigner sign \
     --ks "${KEYSTORE}" \
