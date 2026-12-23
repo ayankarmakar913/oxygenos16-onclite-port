@@ -141,8 +141,8 @@ MY_STOCK_APP="${SYS_INNER}/my_stock/app"
 MY_STOCK_DEL="${SYS_INNER}/my_stock/del-app"
 mkdir -p "${MY_STOCK_APP}" "${MY_STOCK_DEL}"
 
-# Promote these 6 from my_stock/del-app -> my_stock/app so they stay system apps
-for app in NewSoundRecorder OppoNote2 OPWidget BackupAndRestore Pictorial OPBreathMode; do
+# Promote these 4 from my_stock/del-app -> my_stock/app so they stay system apps
+for app in NewSoundRecorder OppoNote2 OPWidget Pictorial; do
   if [[ -d "${MY_STOCK_DEL}/${app}" && ! -d "${MY_STOCK_APP}/${app}" ]]; then
     mv "${MY_STOCK_DEL}/${app}" "${MY_STOCK_APP}/${app}"
     find "${MY_STOCK_APP}/${app}" -type d -exec chmod 0755 {} +
@@ -151,9 +151,9 @@ for app in NewSoundRecorder OppoNote2 OPWidget BackupAndRestore Pictorial OPBrea
   fi
 done
 
-# Ensure these 3 are staged in my_stock/del-app as uninstallable preloaded user apps
+# Ensure these 4 are staged in my_stock/del-app as uninstallable preloaded user apps
 # (OOS16 scans /my_stock/del-app -> /system/my_stock/del-app on first boot into /data)
-for app in AssistantScreen BeaconLink OppoTranslation; do
+for app in AssistantScreen BeaconLink OppoTranslation OPBreathMode; do
   if [[ -d "${MY_STOCK_APP}/${app}" && ! -d "${MY_STOCK_DEL}/${app}" ]]; then
     mv "${MY_STOCK_APP}/${app}" "${MY_STOCK_DEL}/${app}"
     find "${MY_STOCK_DEL}/${app}" -type d -exec chmod 0755 {} +
