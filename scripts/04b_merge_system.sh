@@ -190,6 +190,72 @@ else
   log "[CAMERA-WARN] LineageOS Aperture.apk not found in repo or base_fs! Place it at patches/aperture/Aperture.apk"
 fi
 
+# ---------------------------------------------------------------------------
+# Conditional replacement staging for OnePlus apps (ODialer & OnePlus Messages).
+# Only removes GoogleDialer / Messages AFTER the replacement APK is staged cleanly.
+# Keeps my_stock/priv-app/InCallUI and my_stock/app/COSA untouched.
+# ---------------------------------------------------------------------------
+stage_optional_replacement() {
+  local label="$1"
+  local dest_apk="$2"
+  local remove_dir="$3"
+  local env_url="$4"
+  shift 4
+  local src="" cand="" tmp_apk=""
+
+  for cand in "$@"; do
+    if [[ -f "${cand}" && -s "${cand}" ]]; then
+      src="${cand}"
+      break
+    fi
+  done
+
+  if [[ -z "${src}" && -n "${env_url}" ]]; then
+    tmp_apk="$(mktemp --suffix=.apk)"
+    if curl -fsSL --retry 2 -o "${tmp_apk}" "${env_url}" && [[ -s "${tmp_apk}" ]]; then
+      src="${tmp_apk}"
+      log "[REPLACE] Downloaded ${label} from ${env_url}"
+    else
+      rm -f "${tmp_apk}"
+      tmp_apk=""
+      log "[REPLACE-WARN] Failed to download ${label} from ${env_url}; keeping existing Google app."
+    fi
+  fi
+
+  if [[ -n "${src}" ]]; then
+    mkdir -p "$(dirname "${dest_apk}")"
+    cp -f "${src}" "${dest_apk}"
+    chmod 0755 "$(dirname "${dest_apk}")"
+    chmod 0644 "${dest_apk}"
+    [[ -n "${tmp_apk}" ]] && rm -f "${tmp_apk}"
+    log "[REPLACE] Staged ${label} -> ${dest_apk#"${SYS_ROOT}"}"
+    if [[ -d "${remove_dir}" ]]; then
+      rm -rf "${remove_dir}"
+      log "[REPLACE] Removed ${remove_dir#"${SYS_ROOT}"} (replaced by ${label})"
+    fi
+  else
+    log "[REPLACE-WARN] ${label} not found (checked local patches/ & URL env); keeping ${remove_dir#"${SYS_ROOT}"}"
+  fi
+}
+
+stage_optional_replacement \
+  "ODialer" \
+  "${SYS_INNER}/my_stock/priv-app/ODialer/ODialer.apk" \
+  "${SYS_INNER}/my_product/priv-app/GoogleDialer" \
+  "${ODIALER_URL:-}" \
+  "${REPO_ROOT}/patches/odialer/ODialer.apk" \
+  "${REPO_ROOT}/patches/oneplus_apps/ODialer.apk"
+
+stage_optional_replacement \
+  "OplusMessages" \
+  "${SYS_INNER}/my_stock/priv-app/OplusMessages/OplusMessages.apk" \
+  "${SYS_INNER}/my_product/priv-app/Messages" \
+  "${OPLUS_MESSAGES_URL:-}" \
+  "${REPO_ROOT}/patches/messages/Messages.apk" \
+  "${REPO_ROOT}/patches/oneplus_apps/Messages.apk" \
+  "${REPO_ROOT}/patches/messages/OplusMessages.apk" \
+  "${REPO_ROOT}/patches/oneplus_apps/OplusMessages.apk"
+
 # Ensure executable bits on critical binaries (defensive check)
 for bin_dir in "${SYS_INNER}/bin" "${SYS_INNER}/xbin" "${SYS_INNER}/system_ext/bin" "${SYS_INNER}/product/bin"; do
   if [[ -d "${bin_dir}" ]]; then
