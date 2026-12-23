@@ -77,15 +77,58 @@ clean_oat_for() {
   fi
 }
 
+inspect_dex() {
+  local jar_path="$1"
+  local label="$2"
+  python3 - "$jar_path" "$label" <<'INSPECT_PY'
+import sys, zipfile
+p, label = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(p) as z, open(p, "rb") as f:
+    for i in z.infolist():
+        if i.filename.endswith(".dex"):
+            f.seek(i.header_offset)
+            h = f.read(30)
+            off = i.header_offset + 30 + int.from_bytes(h[26:28], "little") + int.from_bytes(h[28:30], "little")
+            f.seek(off)
+            print(f"  [DEX:{label}] {i.filename:14} off={off} align4={off % 4 == 0} comp={i.compress_type} magic={f.read(8)}")
+INSPECT_PY
+}
+
 repack_jar() {
   local jar_path="$1"
   local work_dir="$2"
   local updated="${work_dir}/updated.jar"
+  local aligned="${work_dir}/aligned.jar"
+  local dir base
+  dir="$(dirname "${jar_path}")"
+  base="$(basename "${jar_path}")"
+
   cp -f "${jar_path}" "${updated}"
-  (cd "${work_dir}" && zip -q -0 -u "${updated}" classes*.dex)
-  cp -f "${updated}" "${jar_path}"
+  # smali 3.0.9 (-a 35) can stamp dex 041 on a 0x70-byte header; downgrade to 039 and fix checksums
+  python3 - "${work_dir}" <<'FIX_DEX_PY'
+import glob, hashlib, os, struct, zlib
+work_dir = os.sys.argv[1]
+for p in sorted(glob.glob(os.path.join(work_dir, "classes*.dex"))):
+    with open(p, "rb") as f:
+        d = bytearray(f.read())
+    if len(d) >= 0x70 and d[:8] == b"dex\n041\x00" and struct.unpack_from("<I", d, 36)[0] == 0x70:
+        d[:8] = b"dex\n039\x00"
+        d[12:32] = hashlib.sha1(d[32:]).digest()
+        struct.pack_into("<I", d, 8, zlib.adler32(d[12:]) & 0xFFFFFFFF)
+        with open(p, "wb") as f:
+            f.write(d)
+FIX_DEX_PY
+  (cd "${work_dir}" && zip -q -0 -X -u "${updated}" classes*.dex)
+  zipalign -f 4 "${updated}" "${aligned}"
+  zipalign -c 4 "${aligned}"
+  cp -f "${aligned}" "${jar_path}"
   chmod 0644 "${jar_path}"
+  rm -f "${jar_path}.fsv_meta"
   clean_oat_for "${jar_path}"
+
+  if [[ "${base}" == "framework.jar" ]]; then
+    rm -f "${dir}"/arm64/boot*.{art,oat,vdex,fsv_meta}           "${dir}"/arm/boot*.{art,oat,vdex,fsv_meta}           "${dir}"/boot*.{art,oat,vdex,fsv_meta}
+  fi
 }
 
 repack_and_sign_apk() {
@@ -124,6 +167,7 @@ patch_target() {
 
   local tmp
   tmp="$(mktemp -d)"
+  [[ "${kind}" == "jar" ]] && inspect_dex "${target_path}" "${file_name}:before"
   unzip -q -o "${target_path}" "classes*.dex" -d "${tmp}"
 
   local modified=0
@@ -282,6 +326,7 @@ PY
   if [[ "${modified}" -eq 1 ]]; then
     if [[ "${kind}" == "jar" ]]; then
       repack_jar "${target_path}" "${tmp}"
+      inspect_dex "${target_path}" "${file_name}:after"
       echo "  [SMALI] Repacked ${target_path#"${DONOR_FS_DIR}/"} (0644, oat cleared)"
     else
       repack_and_sign_apk "${target_path}" "${tmp}"
