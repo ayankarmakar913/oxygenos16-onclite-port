@@ -1298,7 +1298,7 @@
 | REMOVE | `ColorfulEngine.apk` | `my_stock/priv-app/ColorfulEngine/ColorfulEngine.apk` | 32.5 MB | OnePlus theme color engine |
 | KEEP | `ContentPortal.apk` | `my_stock/priv-app/ContentPortal/ContentPortal.apk` | 17.7 MB | OnePlus Content Portal (restored in safe_strip.txt) |
 | REMOVE | `DRS.apk` | `my_stock/priv-app/DRS/DRS.apk` | 3.2 MB | OnePlus/ColorOS stock extra app |
-| REMOVE | `DSF.apk` | `my_stock/priv-app/DSF/DSF.apk` | 8.9 MB | OnePlus/ColorOS stock extra app |
+| KEEP | `DSF.apk` | `my_stock/priv-app/DSF/DSF.apk` | 8.9 MB | `com.oplus.ndsf` — required by BeaconLink (restored in safe_strip.txt) |
 | KEEP | `DeviceIntegrationService.apk` | `my_stock/priv-app/DeviceIntegrationService/DeviceIntegrationService.apk` | 3.0 MB | Device Connect service (restored in safe_strip.txt) |
 | KEEP | `GlobalSearch.apk` | `my_stock/priv-app/GlobalSearch/GlobalSearch.apk` | 74.2 MB | OnePlus Global Search extra |
 | KEEP | `HeyCast.apk` | `my_stock/priv-app/HeyCast/HeyCast.apk` | 12.8 MB | HeyTap screen casting app |
