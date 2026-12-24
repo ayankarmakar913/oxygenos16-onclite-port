@@ -153,7 +153,7 @@ done
 
 # Ensure these 4 are staged in my_stock/del-app as uninstallable preloaded user apps
 # (OOS16 scans /my_stock/del-app -> /system/my_stock/del-app on first boot into /data)
-for app in AssistantScreen BeaconLink OppoTranslation OPBreathMode; do
+for app in AssistantScreen OppoTranslation OPBreathMode; do
   if [[ -d "${MY_STOCK_APP}/${app}" && ! -d "${MY_STOCK_DEL}/${app}" ]]; then
     mv "${MY_STOCK_APP}/${app}" "${MY_STOCK_DEL}/${app}"
     find "${MY_STOCK_DEL}/${app}" -type d -exec chmod 0755 {} +

@@ -1253,7 +1253,7 @@
 | REMOVE | `ARCore.apk` | `my_stock/app/ARCore/ARCore.apk` | 1.1 MB | OnePlus/ColorOS stock extra app |
 | KEEP | `Aod.apk` | `my_stock/app/Aod/Aod.apk` | 41.1 MB | Always-On Display (unused LCD) |
 | DEL-APP | `AssistantScreen.apk` | `my_stock/app/AssistantScreen/AssistantScreen.apk` | 51.2 MB | OnePlus Shelf / Assistant screen |
-| DEL-APP | `BeaconLink.apk` | `my_stock/app/BeaconLink/BeaconLink.apk` | 35.4 MB | OnePlus offline call extra |
+| REMOVE | `BeaconLink.apk` | `my_stock/app/BeaconLink/BeaconLink.apk` | 35.4 MB | OnePlus offline call extra |
 | REMOVE | `COSA.apk` | `my_stock/app/COSA/COSA.apk` | 11.7 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `ChildrenSpace.apk` | `my_stock/app/ChildrenSpace/ChildrenSpace.apk` | 37.2 MB | OnePlus Kids Space mode |
 | REMOVE | `ChromePartnerProvider.apk` | `my_stock/app/ChromePartnerProvider/ChromePartnerProvider.apk` | 1.3 MB | Chrome partner bookmarks provider |

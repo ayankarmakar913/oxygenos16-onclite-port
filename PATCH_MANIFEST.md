@@ -242,3 +242,17 @@ Synced live on `onclite` (OrangeFox Recovery) and mirrored into the build script
 - **CRITICAL SIZE WARNING:** Moving from the old aggressive strip to this fuller config adds **`+1,844.2 MB` (`+1.8 GiB`)** of APKs (`NEW KEEP = 4,199.4 MB`, `DEL-APP = 156.8 MB`, total `4,356.2 MB` vs old `2,512.0 MB`). Against the `99b6342` EXT4 `system.img` (`4,881 MiB` on `5 GiB` `/system`), the estimated new EXT4 `system.img` is **`~6,725 MiB` (~6.6 GiB)** — **exceeding the `5 GiB` partition by ~1.6 GiB**. Either switch to **EROFS `lz4hc,12`**, repartition `/system` larger, or trim large kept apps (`OppoGallery2` 335 MB, `OppoNote2` 245 MB, `OplusGames` 147 MB, `PhoneManager` 107 MB, `Wallpapers` 88 MB, `VideoGallery` 80 MB).
 - **Synced [DEBLOAT_LIST.md](DEBLOAT_LIST.md)** (`KEEP` / `DEL-APP` / `REMOVE`).
 - **Temporary EXT4 `system.img` limit:** Bumped `SYSTEM_LIMIT_MB` from `5120` (`5 GiB`) → `7680` (`7.5 GiB` / `8,053,063,680 B`) in [scripts/05_repack.sh](scripts/05_repack.sh) and [.github/workflows/port-oxygenos16.yml](.github/workflows/port-oxygenos16.yml) to fit the ~6.6 GiB curated EXT4 build cleanly (to be shrunk back when switching to EROFS later).
+
+### Privacy Password (`SoftRpmb`), Private Safe & Debloat Sync (2026-12-24)
+
+- **Added [patches/soft_rpmb/](patches/soft_rpmb/):** `SoftRpmb.java` + pre-generated `smali/SoftRpmb*.smali` (8-byte `FIXED_HANDLER`, 64-byte `FIXED_TOKEN`, `SHA256(savedPwd || FIXED_HANDLER)` verify, `vType=2` security-answer verify, and `CMD_MODIFY` `infoType` `1`→`202` / `2`→`203` / `4`→`217`).
+  - *Security note:* Software-emulated SHA-256 storage in `/data/data/com.android.settings/files/soft_rpmb.properties` (`0600`, `android.uid.system/1000`), not hardware TEE/RPMB encryption.
+- **Updated [scripts/04e_patch_apks_smali.sh](scripts/04e_patch_apks_smali.sh):**
+  - Added `dex 041→039` header fix + checksum recompute inside `repack_and_sign_apk()`.
+  - Added **Phase 3** native patches:
+    - `Settings.apk` (`softrpmb_settings`): copies `SoftRpmb*.smali` and redirects `com.oplus.settings.privacy.sdk.RpmbChannel.processCmdV2([B)[B`.
+    - `SafeCenter.apk` (`softrpmb_safecenter`): copies `SoftRpmb*.smali`, redirects `com.oplus.safecenter.privacy.sdk.RpmbChannel.processCmdV2([B)[B`, `PrivacyPasswordUtils.smali` direct `CryptoEngManager.cryptoEngCommand()`, and `m1/d.smali` `e([B)[B`.
+    - `FileEncryption.apk` (`fileencryption_face`): replaces `v9/a.smali` `c(Context)Z` (`hasEnrolledTemplates`) and `e(Context)Z` (`hasEnrolledPalms`) with `return false` to prevent `OplusFaceManager` NPE crash when opening Private Safe.
+- **Verified `BeaconLink` & `DSF` removals:**
+  - `my_stock:priv-app/DSF` in `safe_strip.txt` and `REMOVE` in `DEBLOAT_LIST.md`.
+  - `my_stock:del-app/BeaconLink` + `my_stock:app/BeaconLink` in `safe_strip.txt`, removed from `04b_merge_system.sh` `del-app` loop, and synced to `REMOVE` in `DEBLOAT_LIST.md`.

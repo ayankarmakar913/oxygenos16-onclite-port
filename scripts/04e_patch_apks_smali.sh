@@ -139,6 +139,20 @@ repack_and_sign_apk() {
   local aligned="${work_dir}/aligned.apk"
 
   cp -f "${apk_path}" "${unsigned}"
+  # smali 3.0.9 (-a 35) can stamp dex 041 on a 0x70-byte header; downgrade to 039 and fix checksums
+  python3 - "${work_dir}" <<'FIX_DEX_PY'
+import glob, hashlib, os, struct, zlib
+work_dir = os.sys.argv[1]
+for p in sorted(glob.glob(os.path.join(work_dir, "classes*.dex"))):
+    with open(p, "rb") as f:
+        d = bytearray(f.read())
+    if len(d) >= 0x70 and d[:8] == b"dex\n041\x00" and struct.unpack_from("<I", d, 36)[0] == 0x70:
+        d[:8] = b"dex\n039\x00"
+        d[12:32] = hashlib.sha1(d[32:]).digest()
+        struct.pack_into("<I", d, 8, zlib.adler32(d[12:]) & 0xFFFFFFFF)
+        with open(p, "wb") as f:
+            f.write(d)
+FIX_DEX_PY
   (cd "${work_dir}" && zip -q -0 -u "${unsigned}" classes*.dex)
   python3 "$(dirname "$0")/fix_and_verify_dex_zip.py" "${unsigned}"
   zipalign -f -p 4 "${unsigned}" "${aligned}"
@@ -179,10 +193,10 @@ patch_target() {
     dname="$(basename "${dex}" .dex)"
     local smali_dir="${tmp}/smali_${dname}"
     baksmali d -a 35 "${dex}" -o "${smali_dir}"
-    if python3 - "${patch_id}" "${smali_dir}" <<'PY'
-import os, re, sys
+    if python3 - "${patch_id}" "${smali_dir}" "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" <<'PY'
+import os, re, shutil, sys
 
-patch_id, root = sys.argv[1], sys.argv[2]
+patch_id, root, repo_root = sys.argv[1], sys.argv[2], sys.argv[3]
 changed = False
 
 def read_text(p):
@@ -316,6 +330,61 @@ elif patch_id == "launcher":
          "    return-void\n"),
     ])
 
+elif patch_id in ("softrpmb_settings", "softrpmb_safecenter"):
+    soft_dir = os.path.join(repo_root, "patches", "soft_rpmb", "smali")
+    dst_dir = os.path.join(root, "com", "oplus", "settings", "privacy", "sdk")
+    if patch_id == "softrpmb_settings":
+        rc_rel = "com/oplus/settings/privacy/sdk/RpmbChannel.smali"
+    else:
+        rc_rel = "com/oplus/safecenter/privacy/sdk/RpmbChannel.smali"
+    rc_path = os.path.join(root, *rc_rel.split("/"))
+    if os.path.isfile(rc_path) and os.path.isdir(soft_dir):
+        os.makedirs(dst_dir, exist_ok=True)
+        for fn in os.listdir(soft_dir):
+            if fn.endswith(".smali"):
+                shutil.copy2(os.path.join(soft_dir, fn), os.path.join(dst_dir, fn))
+        replace_all_methods(rc_rel, [
+            (r"processCmdV2\(\[B\)\[B",
+             "    .registers 3\n"
+             "    invoke-static {p1}, Lcom/oplus/settings/privacy/sdk/SoftRpmb;->processCmdV2([B)[B\n"
+             "    move-result-object p0\n"
+             "    return-object p0\n"),
+        ])
+    if patch_id == "softrpmb_safecenter":
+        # SafeCenter also calls CryptoEngManager.cryptoEngCommand() directly inside
+        # PrivacyPasswordUtils.checkPassword() and m1/d.smali (SystemChannel.e()).
+        ppu_path = os.path.join(root, "com", "oplus", "safecenter", "privacy", "sdk", "PrivacyPasswordUtils.smali")
+        if os.path.isfile(ppu_path):
+            s = read_text(ppu_path)
+            target_call = (
+                "    invoke-static {}, Lcom/oplus/hardware/cryptoeng/CryptoEngManager;->getInstance()Lcom/oplus/hardware/cryptoeng/CryptoEngManager;\n\n"
+                "    move-result-object p1\n\n"
+                "    invoke-virtual {p1, p0}, Lcom/oplus/hardware/cryptoeng/CryptoEngManager;->cryptoEngCommand([B)[B\n\n"
+                "    move-result-object p0"
+            )
+            repl_call = (
+                "    invoke-static {p0}, Lcom/oplus/settings/privacy/sdk/SoftRpmb;->processCmdV2([B)[B\n\n"
+                "    move-result-object p0"
+            )
+            if target_call in s:
+                write_text(ppu_path, s.replace(target_call, repl_call, 1))
+                changed = True
+        replace_all_methods("m1/d.smali", [
+            (r"e\(\[B\)\[B",
+             "    .registers 3\n"
+             "    invoke-static {p1}, Lcom/oplus/settings/privacy/sdk/SoftRpmb;->processCmdV2([B)[B\n"
+             "    move-result-object p0\n"
+             "    return-object p0\n"),
+        ])
+
+elif patch_id == "fileencryption_face":
+    # onclite has no Face service; OplusFaceManager.hasEnrolledTemplates()/hasEnrolledPalms()
+    # throws NullPointerException inside Private Safe (com.oplus.encryption).
+    replace_all_methods("v9/a.smali", [
+        (r"static final c\(Landroid/content/Context;\)Z", "    .registers 2\n    const/4 v0, 0x0\n    return v0\n"),
+        (r"static final e\(Landroid/content/Context;\)Z", "    .registers 2\n    const/4 v0, 0x0\n    return v0\n"),
+    ])
+
 sys.exit(0 if changed else 1)
 PY
     then
@@ -349,3 +418,10 @@ patch_target "Battery.apk" "battery" "apk"
 patch_target "SystemUI.apk" "systemui" "apk"
 patch_target "UXDesign.apk" "uxdesign" "apk"
 patch_target "OplusLauncher.apk" "launcher" "apk"
+
+# Phase 3: Privacy Password (SoftRpmb) & Private Safe (OplusFaceManager NPE) fixes
+# Note: SoftRpmb is software-emulated SHA-256 storage in /data/data/com.android.settings/files/soft_rpmb.properties
+# (shared by com.android.settings and com.oplus.safecenter under android.uid.system/1000).
+patch_target "Settings.apk" "softrpmb_settings" "apk"
+patch_target "SafeCenter.apk" "softrpmb_safecenter" "apk"
+patch_target "FileEncryption.apk" "fileencryption_face" "apk"

@@ -17,7 +17,6 @@
 #
 # KEPT AS UNINSTALLABLE PRELOADED APPS (my_stock/del-app/):
 #   - AssistantScreen (moved from my_stock/app -> my_stock/del-app by 04b)
-#   - BeaconLink (moved from my_stock/app -> my_stock/del-app by 04b)
 #   - OppoTranslation (kept in my_stock/del-app)
 
 # ---------------------------------------------------------------------------
@@ -167,3 +166,6 @@ my_product:del-app-pre/GoogleHome
 my_product:del-app-pre/GoogleOne
 my_stock:del-app/BackupAndRestore
 my_stock:priv-app/MyDevices
+
+my_stock:del-app/BeaconLink
+my_stock:app/BeaconLink
