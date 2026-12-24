@@ -22,7 +22,7 @@
 
 | Decision | APK / Name | Partition Path | Size | Description |
 | --- | --- | --- | --- | --- |
-| KEEP | `AudioEffectCenter.apk` | `my_product/app/AudioEffectCenter/AudioEffectCenter.apk` | 5.6 MB | System app or framework component |
+| REMOVE | `AudioEffectCenter.apk` | `my_product/app/AudioEffectCenter/AudioEffectCenter.apk` | 5.6 MB | OReality/AudioX effect center (Bug #3: `AudioFlinger: createEffect() error -2` UUID `41f6c0f4-5d8f-11ec-bf63-0242ac130002` spam) |
 | KEEP | `GoogleLocationHistory.apk` | `my_product/app/GoogleLocationHistory/GoogleLocationHistory.apk` | 2.6 MB | System app or framework component |
 | KEEP | `SwitchAccess.apk` | `my_product/app/SwitchAccess/SwitchAccess.apk` | 11.6 MB | System app or framework component |
 | KEEP | `TrichromeLibrary64.apk` | `my_product/app/TrichromeLibrary64/TrichromeLibrary64.apk` | 184.2 MB | Core system or Google service |

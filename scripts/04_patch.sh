@@ -265,7 +265,22 @@ fi
 # Note: vendor/etc XML masks (thread_network.xml, btconfigstore-masked manifest.xml)
 # are applied directly inside base_images/vendor.img by scripts/05_repack.sh.
 
-# 8b. Install clean native boot script (no $MODDIR, no resetprop, no duplicate stub launch) + init trigger
+# 8b. Remove OReality / AudioX feature permission and prop (Bug #3: AudioFlinger createEffect error -2 spam)
+AUDIOX_PERM="${DONOR_FS_DIR}/my_product/etc/permissions/oplus.product.features_audiox.xml"
+if [[ -f "${AUDIOX_PERM}" ]]; then
+  rm -f "${AUDIOX_PERM}"
+  log_report "  [FIX-AUDIOX] Removed my_product/etc/permissions/oplus.product.features_audiox.xml"
+fi
+for mp_prop in \
+  "${DONOR_FS_DIR}/my_product/build.prop" \
+  "${DONOR_FS_DIR}/my_product/etc/build.prop"; do
+  if [[ -f "${mp_prop}" ]] && grep -q '^ro\.oplus\.audio\.effect\.type=audiox' "${mp_prop}"; then
+    sed -i '/^ro\.oplus\.audio\.effect\.type=audiox/d' "${mp_prop}"
+    log_report "  [FIX-AUDIOX] Removed ro.oplus.audio.effect.type=audiox from ${mp_prop#${DONOR_FS_DIR}/}"
+  fi
+done
+
+# 8c. Install clean native boot script (no $MODDIR, no resetprop, no duplicate stub launch) + init trigger
 NATIVE_SCRIPT="${PATCHES_DIR}/native/onclite_boot_fixes.sh"
 if [[ -f "${NATIVE_SCRIPT}" ]]; then
   SCRIPT_DEST="${DONOR_FS_DIR}/system_ext/bin"

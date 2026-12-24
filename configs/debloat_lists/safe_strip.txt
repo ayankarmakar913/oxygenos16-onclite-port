@@ -169,3 +169,4 @@ my_stock:priv-app/MyDevices
 
 my_stock:del-app/BeaconLink
 my_stock:app/BeaconLink
+my_product:app/AudioEffectCenter
