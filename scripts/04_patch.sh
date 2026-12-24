@@ -280,6 +280,25 @@ for mp_prop in \
   fi
 done
 
+# 8b2. Copy Sony Xperia 5 V Dolby Atmos system/ files (daxService, DolbySound, privapp/default/sysconfig XMLs)
+DOLBY_SYS_DIR="${PATCHES_DIR}/dolby_atmos/system"
+if [[ -d "${DOLBY_SYS_DIR}" ]]; then
+  SYS_BASE="${DONOR_FS_DIR}/system/system"
+  [[ -d "${SYS_BASE}" ]] || SYS_BASE="${DONOR_FS_DIR}/system"
+  find "${DOLBY_SYS_DIR}" -type d | while read -r d; do
+    rel="${d#${DOLBY_SYS_DIR}}"
+    [[ -n "${rel}" ]] || continue
+    mkdir -p "${SYS_BASE}${rel}"
+    chmod 0755 "${SYS_BASE}${rel}"
+  done
+  find "${DOLBY_SYS_DIR}" -type f | while read -r f; do
+    rel="${f#${DOLBY_SYS_DIR}}"
+    cp -f "${f}" "${SYS_BASE}${rel}"
+    chmod 0644 "${SYS_BASE}${rel}"
+  done
+  log_report "  [DOLBY] Integrated system/ files (daxService, DolbySound, XMLs; 0755 dirs, 0644 files)"
+fi
+
 # 8c. Install clean native boot script (no $MODDIR, no resetprop, no duplicate stub launch) + init trigger
 NATIVE_SCRIPT="${PATCHES_DIR}/native/onclite_boot_fixes.sh"
 if [[ -f "${NATIVE_SCRIPT}" ]]; then

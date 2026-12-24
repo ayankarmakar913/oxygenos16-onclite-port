@@ -227,6 +227,66 @@ PY
       fi
     done
 
+    # Integrate Sony Xperia 5 V Dolby Atmos vendor/ files & patch audio_effects.xml
+    DOLBY_VEN_DIR="${REPO_ROOT}/patches/dolby_atmos/vendor"
+    if [[ -d "${DOLBY_VEN_DIR}" ]]; then
+      sudo mkdir -p "${ven_mnt}"
+      sudo chmod 0755 "${ven_mnt}"
+      while IFS= read -r d; do
+        rel="${d#${DOLBY_VEN_DIR}}"
+        [[ -n "${rel}" ]] || continue
+        sudo mkdir -p "${ven_mnt}${rel}"
+        sudo chmod 0755 "${ven_mnt}${rel}"
+      done < <(find "${DOLBY_VEN_DIR}" -type d)
+      while IFS= read -r f; do
+        rel="${f#${DOLBY_VEN_DIR}}"
+        dst="${ven_mnt}${rel}"
+        sudo cp -f "${f}" "${dst}"
+        if [[ "${rel}" == "/bin/hw/vendor.dolby.hardware.dms@2.0-service" ]]; then
+          sudo chmod 0755 "${dst}"
+        else
+          sudo chmod 0644 "${dst}"
+        fi
+      done < <(find "${DOLBY_VEN_DIR}" -type f)
+      echo "  [DOLBY] Integrated vendor/ files (incl. 32-bit lib/soundfx/libswdap.so, 0755 dms@2.0-service)" | tee -a "${SIZE_REPORT}"
+
+      ven_ae="${ven_mnt}/etc/audio_effects.xml"
+      if [[ -f "${ven_ae}" ]]; then
+        sudo python3 - "${ven_ae}" <<'PY'
+import re, sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    text = f.read()
+
+# Strip any leftover audiox library/effect entries
+text = re.sub(r'[ \t]*<library[^>]*name="audiox"[^>]*/>\s*\n?', '', text)
+text = re.sub(r'[ \t]*<effect[^>]*name="audiox"[^>]*/>\s*\n?', '', text)
+
+# Register swdap / dap without duplicating
+if 'name="swdap"' not in text and '</libraries>' in text:
+    lib_line = '        <library name="swdap" path="libswdap.so"/>\n'
+    text = text.replace('    </libraries>', lib_line + '    </libraries>', 1)
+    if 'name="swdap"' not in text:
+        text = text.replace('</libraries>', lib_line + '</libraries>', 1)
+
+if 'name="dap"' not in text and '</effects>' in text:
+    eff_line = '        <effect name="dap" library="swdap" uuid="9d4921da-8225-4f29-aefa-39537a04bcaa"/>\n'
+    text = text.replace('    </effects>', eff_line + '    </effects>', 1)
+    if 'name="dap"' not in text:
+        text = text.replace('</effects>', eff_line + '</effects>', 1)
+
+with open(path, "r+", encoding="utf-8") as f:
+    f.seek(0)
+    f.write(text)
+    f.truncate()
+PY
+        sudo chmod 0644 "${ven_ae}"
+        sudo setfattr -h -n security.selinux -v "u:object_r:vendor_configs_file:s0" "${ven_ae}" 2>/dev/null || true
+        echo "  [DOLBY] Patched vendor/etc/audio_effects.xml (swdap/dap, no audiox)" | tee -a "${SIZE_REPORT}"
+      fi
+    fi
+
     # Strip conflicting nlmsg rules from vendor/etc/selinux/vendor_sepolicy.cil (in-place to preserve xattr)
     ven_cil="${ven_mnt}/etc/selinux/vendor_sepolicy.cil"
     if [[ -f "${ven_cil}" ]]; then

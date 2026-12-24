@@ -259,3 +259,8 @@ Synced live on `onclite` (OrangeFox Recovery) and mirrored into the build script
 - **Fixed Bug #3 (OReality / AudioX `AudioFlinger: createEffect() error -2` spam for UUID `41f6c0f4-5d8f-11ec-bf63-0242ac130002`):**
   - Added `my_product:app/AudioEffectCenter` to `configs/debloat_lists/safe_strip.txt` and marked `REMOVE` in `DEBLOAT_LIST.md`.
   - Updated `scripts/04_patch.sh` to remove `my_product/etc/permissions/oplus.product.features_audiox.xml` and strip `ro.oplus.audio.effect.type=audiox` from `my_product/build.prop` (and `my_product/etc/build.prop` if present).
+- **Integrated Sony Xperia 5 V Dolby Atmos (v2.3) statically:**
+  - Staged `patches/dolby_atmos/system/` (`daxService.apk`, `DolbySound.apk`, `default-/privapp-/config-com.dolby.*.xml`) and copied in `scripts/04_patch.sh` (`0755` dirs, `0644` files).
+  - Staged `patches/dolby_atmos/vendor/` (incl. 32-bit `vendor/lib/soundfx/libswdap.so`, `vendor/bin/hw/vendor.dolby.hardware.dms@2.0-service` `0755`, `dax-default.xml`, `media_codecs_dolby_audio.xml`, `init/vendor.dolby.hardware.dms@2.0-service.rc`) and integrated in `scripts/05_repack.sh`.
+  - Patched `vendor/etc/audio_effects.xml` in `scripts/05_repack.sh` to register `swdap`/`dap` and strip any leftover `audiox` entries.
+  - Added minimal `onclite`-valid SELinux rules in `patches/dolby_atmos/sepolicy/dolby_onclite.cil` (excludes `mtk_*`, `proc_mi_log`, `migt_file`, and `system_file write` debug rules).
