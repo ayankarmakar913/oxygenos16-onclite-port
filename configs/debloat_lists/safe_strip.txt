@@ -168,5 +168,5 @@ my_stock:del-app/BackupAndRestore
 # Restored (lightweight): my_stock:priv-app/MyDevices (27.2 MB)
 
 my_stock:del-app/BeaconLink
-my_stock:app/BeaconLink
+# Restored: my_stock:app/BeaconLink (35.4 MB — OnePlus offline call / BeaconLink)
 my_product:app/AudioEffectCenter
