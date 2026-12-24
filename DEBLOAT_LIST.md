@@ -1275,7 +1275,7 @@
 | REMOVE | `RomUpdate.apk` | `my_stock/app/RomUpdate/RomUpdate.apk` | 2.3 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `SceneMode.apk` | `my_stock/app/SceneMode/SceneMode.apk` | 15.2 MB | OnePlus Zen/Scene mode extra |
 | REMOVE | `SecurePay.apk` | `my_stock/app/SecurePay/SecurePay.apk` | 14.6 MB | OnePlus Secure Pay extra |
-| REMOVE | `SmartEngine.apk` | `my_stock/app/SmartEngine/SmartEngine.apk` | 22.2 MB | OnePlus Smart Engine service |
+| KEEP | `SmartEngine.apk` | `my_stock/app/SmartEngine/SmartEngine.apk` | 22.2 MB | OnePlus Smart Engine service (restored in safe_strip.txt) |
 | KEEP | `SmartSideBar.apk` | `my_stock/app/SmartSideBar/SmartSideBar.apk` | 26.9 MB | OnePlus Smart Sidebar panel |
 | REMOVE | `StdSP.apk` | `my_stock/app/StdSP/StdSP.apk` | 102.6 MB | OnePlus extra service app |
 | REMOVE | `VariUIEngine.apk` | `my_stock/app/VariUIEngine/VariUIEngine.apk` | 12.5 MB | OnePlus UI theme engine |
@@ -1296,10 +1296,10 @@
 | REMOVE | `AccessoryFramework.apk` | `my_stock/priv-app/AccessoryFramework/AccessoryFramework.apk` | 56.8 MB | OnePlus accessory companion |
 | REMOVE | `BlackListApp.apk` | `my_stock/priv-app/BlackListApp/BlackListApp.apk` | 14.3 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `ColorfulEngine.apk` | `my_stock/priv-app/ColorfulEngine/ColorfulEngine.apk` | 32.5 MB | OnePlus theme color engine |
-| REMOVE | `ContentPortal.apk` | `my_stock/priv-app/ContentPortal/ContentPortal.apk` | 17.7 MB | OnePlus Content Portal extra |
+| KEEP | `ContentPortal.apk` | `my_stock/priv-app/ContentPortal/ContentPortal.apk` | 17.7 MB | OnePlus Content Portal (restored in safe_strip.txt) |
 | REMOVE | `DRS.apk` | `my_stock/priv-app/DRS/DRS.apk` | 3.2 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `DSF.apk` | `my_stock/priv-app/DSF/DSF.apk` | 8.9 MB | OnePlus/ColorOS stock extra app |
-| REMOVE | `DeviceIntegrationService.apk` | `my_stock/priv-app/DeviceIntegrationService/DeviceIntegrationService.apk` | 3.0 MB | OnePlus/ColorOS stock extra app |
+| KEEP | `DeviceIntegrationService.apk` | `my_stock/priv-app/DeviceIntegrationService/DeviceIntegrationService.apk` | 3.0 MB | Device Connect service (restored in safe_strip.txt) |
 | KEEP | `GlobalSearch.apk` | `my_stock/priv-app/GlobalSearch/GlobalSearch.apk` | 74.2 MB | OnePlus Global Search extra |
 | KEEP | `HeyCast.apk` | `my_stock/priv-app/HeyCast/HeyCast.apk` | 12.8 MB | HeyTap screen casting app |
 | REMOVE | `InCallUI.apk` | `my_stock/priv-app/InCallUI/InCallUI.apk` | 22.3 MB | OnePlus/ColorOS stock extra app |
@@ -1319,7 +1319,7 @@
 | KEEP | `PhoneManager.apk` | `my_stock/priv-app/PhoneManager/PhoneManager.apk` | 106.8 MB | OnePlus Phone Manager cleaner |
 | REMOVE | `SandboxRuntime.apk` | `my_stock/priv-app/SandboxRuntime/SandboxRuntime.apk` | 225 KB | OnePlus/ColorOS stock extra app |
 | REMOVE | `SecurityGuard.apk` | `my_stock/priv-app/SecurityGuard/SecurityGuard.apk` | 6.0 MB | OnePlus/ColorOS stock extra app |
-| REMOVE | `UMS.apk` | `my_stock/priv-app/UMS/UMS.apk` | 88.0 MB | Oplus user management service |
+| KEEP | `UMS.apk` | `my_stock/priv-app/UMS/UMS.apk` | 88.0 MB | Oplus user management / Live Alerts service (restored in safe_strip.txt) |
 | KEEP | `Wallpapers.apk` | `my_stock/priv-app/Wallpapers/Wallpapers.apk` | 87.7 MB | OnePlus live wallpapers pack |
 | REMOVE | `dmp.apk` | `my_stock/priv-app/dmp/dmp.apk` | 61.1 MB | Oplus data mining AI |
 | KEEP | `MusicFX.apk` | `system/system/priv-app/MusicFX/MusicFX.apk` | 358 KB | Audio equalizer FX app |

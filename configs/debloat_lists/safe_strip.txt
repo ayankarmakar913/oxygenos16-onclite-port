@@ -120,10 +120,10 @@ my_stock:del-app/RiderMode
 my_stock:priv-app/AccessoryFramework
 my_stock:priv-app/BlackListApp
 my_stock:priv-app/ColorfulEngine
-my_stock:priv-app/ContentPortal
+# Restored (lightweight): my_stock:priv-app/ContentPortal (17.7 MB)
 my_stock:priv-app/DRS
 my_stock:priv-app/DSF
-my_stock:priv-app/DeviceIntegrationService
+# Restored (lightweight): my_stock:priv-app/DeviceIntegrationService (3.0 MB)
 my_stock:priv-app/LockAssistant
 my_stock:priv-app/MDSService
 my_stock:priv-app/MediaTurbo
@@ -165,7 +165,7 @@ my_product:del-app-pre/GoogleFitbit
 my_product:del-app-pre/GoogleHome
 my_product:del-app-pre/GoogleOne
 my_stock:del-app/BackupAndRestore
-my_stock:priv-app/MyDevices
+# Restored (lightweight): my_stock:priv-app/MyDevices (27.2 MB)
 
 my_stock:del-app/BeaconLink
 my_stock:app/BeaconLink
