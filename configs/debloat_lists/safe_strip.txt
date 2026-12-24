@@ -148,7 +148,7 @@ system_ext:app/HealthService
 system_ext:app/LogKit
 system_ext:app/NetworkHealthService
 system_ext:app/NfcEngineerTest
-system_ext:app/OTA
+# Restored: system_ext:app/OTA (16.2 MB — required by Settings -> About device OtaUpdateController / com.oplus.ota.MAIN)
 system_ext:app/OTrace
 system_ext:app/OplusCommercialEngineerCamera
 system_ext:app/OplusCommercialEngineerMode

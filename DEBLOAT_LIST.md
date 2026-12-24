@@ -1371,7 +1371,7 @@
 | REMOVE | `LogKit.apk` | `system_ext/app/LogKit/LogKit.apk` | 25.6 MB | Oplus debug logging tool |
 | REMOVE | `NetworkHealthService.apk` | `system_ext/app/NetworkHealthService/NetworkHealthService.apk` | 4.0 MB | Oplus health telemetry service |
 | REMOVE | `NfcEngineerTest.apk` | `system_ext/app/NfcEngineerTest/NfcEngineerTest.apk` | 322 KB | Factory engineering test utility |
-| REMOVE | `OTA.apk` | `system_ext/app/OTA/OTA.apk` | 16.2 MB | System OTA update service |
+| KEEP | `OTA.apk` | `system_ext/app/OTA/OTA.apk` | 16.2 MB | System OTA / Software Update app (restored: used by Settings → About device `OtaUpdateController`) |
 | REMOVE | `OTrace.apk` | `system_ext/app/OTrace/OTrace.apk` | 4.7 MB | System tracing debug service |
 | REMOVE | `OplusCommercialEngineerCamera.apk` | `system_ext/app/OplusCommercialEngineerCamera/OplusCommercialEngineerCamera.apk` | 32.6 MB | Factory engineering test utility |
 | REMOVE | `OplusCommercialEngineerMode.apk` | `system_ext/app/OplusCommercialEngineerMode/OplusCommercialEngineerMode.apk` | 27.3 MB | Factory engineering test utility |
