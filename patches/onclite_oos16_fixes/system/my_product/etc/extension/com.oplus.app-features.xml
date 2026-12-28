@@ -6,7 +6,7 @@
 	<app_feature name="com.oplus.battery.unsupport_smartcharge_80w"/>
 	<app_feature name="com.android.launcher.DISABLE_USE_NEW_LAYOUT"/>
 	<app_feature name="com.oplus.directservice.aitoolbox_enable" args="boolean:true"/>
-	<app_feature name="com.oplus.wallpapers.wallpaper_blur" args="int:1"/>
+	<app_feature name="com.oplus.wallpapers.wallpaper_blur" args="int:0"/>
 	<app_feature name="com.oplus.wallpapers.wallpaper_matting" args="int:1"/>
 	<app_feature name="com.oplus.wallpapers.livephoto_wallpaper" args="boolean:false"/>
 	<app_feature name="com.oplus.wallpapers.video_wallpaper" args="boolean:false"/>
