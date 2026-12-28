@@ -20,7 +20,12 @@ ro.surface_flinger.supports_background_blur=0
 persist.sys.oplus.systemui.dynamic_blur=0
 ro.launcher.blur.appLaunch=0
 persist.sys.ui.hw=true
-debug.sf.latch_unsignaled=1
+debug.sf.latch_unsignaled=0
+ro.surface_flinger.max_frame_buffer_acquired_buffers=3
+persist.oplus.display.vrr=0
+ro.surface_flinger.game_default_frame_rate_override=60
+debug.sf.oplus_display_trace.enable=0
+persist.sys.oplus.anim_level=2
 
 # Disable donor Always-On Display (IPS LCD target)
 ro.vendor.oplus.aod.support=0

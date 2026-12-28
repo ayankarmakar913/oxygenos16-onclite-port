@@ -74,7 +74,7 @@ my_product:priv-app/PrivateComputeServices
 my_stock:app/OcrScanner
 my_stock:non_overlay/app/OBrain
 my_stock:priv-app/AIUnit
-my_stock:priv-app/Metis
+# Restored for Live Alerts (Fluid Cloud): my_stock:priv-app/Metis (21.6 MB)
 my_stock:priv-app/dmp
 system_ext:priv-app/DeepThinker
 

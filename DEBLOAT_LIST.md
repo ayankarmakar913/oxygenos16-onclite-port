@@ -1308,7 +1308,7 @@
 | REMOVE | `LockAssistant.apk` | `my_stock/priv-app/LockAssistant/LockAssistant.apk` | 12.1 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `MDSService.apk` | `my_stock/priv-app/MDSService/MDSService.apk` | 6.3 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `MediaTurbo.apk` | `my_stock/priv-app/MediaTurbo/MediaTurbo.apk` | 6.5 MB | OnePlus/ColorOS stock extra app |
-| REMOVE | `Metis.apk` | `my_stock/priv-app/Metis/Metis.apk` | 21.6 MB | Oplus AI context engine |
+| KEEP | `Metis.apk` | `my_stock/priv-app/Metis/Metis.apk` | 21.6 MB | Oplus AI context engine (restored for Live Alerts / Fluid Cloud) |
 | KEEP | `MyDevices.apk` | `my_stock/priv-app/MyDevices/MyDevices.apk` | 27.2 MB | OnePlus My Devices hub |
 | REMOVE | `OPMemberShip.apk` | `my_stock/priv-app/OPMemberShip/OPMemberShip.apk` | 32.2 MB | OnePlus membership store app |
 | KEEP | `OPSynergy.apk` | `my_stock/priv-app/OPSynergy/OPSynergy.apk` | 57.3 MB | OnePlus multi-screen synergy |

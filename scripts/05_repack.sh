@@ -237,6 +237,11 @@ PY
         [[ -n "${rel}" ]] || continue
         sudo mkdir -p "${ven_mnt}${rel}"
         sudo chmod 0755 "${ven_mnt}${rel}"
+        if [[ "${rel}" == /etc* ]]; then
+          sudo setfattr -h -n security.selinux -v "u:object_r:vendor_configs_file:s0" "${ven_mnt}${rel}" 2>/dev/null || true
+        else
+          sudo setfattr -h -n security.selinux -v "u:object_r:vendor_file:s0" "${ven_mnt}${rel}" 2>/dev/null || true
+        fi
       done < <(find "${DOLBY_VEN_DIR}" -type d)
       while IFS= read -r f; do
         rel="${f#${DOLBY_VEN_DIR}}"
@@ -244,11 +249,16 @@ PY
         sudo cp -f "${f}" "${dst}"
         if [[ "${rel}" == "/bin/hw/vendor.dolby.hardware.dms@2.0-service" ]]; then
           sudo chmod 0755 "${dst}"
+          sudo setfattr -h -n security.selinux -v "u:object_r:hal_audio_default_exec:s0" "${dst}" 2>/dev/null || true
+        elif [[ "${rel}" == /etc* ]]; then
+          sudo chmod 0644 "${dst}"
+          sudo setfattr -h -n security.selinux -v "u:object_r:vendor_configs_file:s0" "${dst}" 2>/dev/null || true
         else
           sudo chmod 0644 "${dst}"
+          sudo setfattr -h -n security.selinux -v "u:object_r:vendor_file:s0" "${dst}" 2>/dev/null || true
         fi
       done < <(find "${DOLBY_VEN_DIR}" -type f)
-      echo "  [DOLBY] Integrated vendor/ files (incl. 32-bit lib/soundfx/libswdap.so, 0755 dms@2.0-service)" | tee -a "${SIZE_REPORT}"
+      echo "  [DOLBY] Integrated vendor/ files + VINTF manifest + SELinux xattrs (no unlabeled)" | tee -a "${SIZE_REPORT}"
 
       ven_ae="${ven_mnt}/etc/audio_effects.xml"
       if [[ -f "${ven_ae}" ]]; then
