@@ -238,13 +238,33 @@ stage_optional_replacement() {
   fi
 }
 
-stage_optional_replacement \
-  "ODialer" \
-  "${SYS_INNER}/my_stock/priv-app/ODialer/ODialer.apk" \
-  "${SYS_INNER}/my_product/priv-app/GoogleDialer" \
-  "${ODIALER_URL:-}" \
-  "${REPO_ROOT}/patches/odialer/ODialer.apk" \
-  "${REPO_ROOT}/patches/oneplus_apps/ODialer.apk"
+ODIALER_SPLITS_DIR="${REPO_ROOT}/patches/oneplus_apps/ODialer_splits"
+if [[ -s "${ODIALER_SPLITS_DIR}/base.apk" ]]; then
+  ODIALER_DEST_DIR="${SYS_INNER}/my_stock/priv-app/ODialer"
+  rm -rf "${ODIALER_DEST_DIR}"
+  mkdir -p "${ODIALER_DEST_DIR}"
+  cp -f "${ODIALER_SPLITS_DIR}/base.apk" "${ODIALER_DEST_DIR}/ODialer.apk"
+  chmod 0644 "${ODIALER_DEST_DIR}/ODialer.apk"
+  for split_apk in "${ODIALER_SPLITS_DIR}"/split_config.*.apk; do
+    [[ -f "${split_apk}" ]] || continue
+    cp -f "${split_apk}" "${ODIALER_DEST_DIR}/$(basename "${split_apk}")"
+    chmod 0644 "${ODIALER_DEST_DIR}/$(basename "${split_apk}")"
+  done
+  chmod 0755 "${ODIALER_DEST_DIR}"
+  log "[REPLACE] Staged ODialer split bundle -> /system/my_stock/priv-app/ODialer/ ($(ls -1 "${ODIALER_DEST_DIR}" | tr '\n' ' '))"
+  if [[ -d "${SYS_INNER}/my_product/priv-app/GoogleDialer" ]]; then
+    rm -rf "${SYS_INNER}/my_product/priv-app/GoogleDialer"
+    log "[REPLACE] Removed /system/my_product/priv-app/GoogleDialer (replaced by ODialer split bundle)"
+  fi
+else
+  stage_optional_replacement \
+    "ODialer" \
+    "${SYS_INNER}/my_stock/priv-app/ODialer/ODialer.apk" \
+    "${SYS_INNER}/my_product/priv-app/GoogleDialer" \
+    "${ODIALER_URL:-}" \
+    "${REPO_ROOT}/patches/odialer/ODialer.apk" \
+    "${REPO_ROOT}/patches/oneplus_apps/ODialer.apk"
+fi
 
 stage_optional_replacement \
   "OplusMessages" \

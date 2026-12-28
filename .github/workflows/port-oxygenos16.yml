@@ -272,7 +272,30 @@ jobs:
             fi
           }
 
-          fetch_optional_blomp_apk "ODialer" "dialer.*\.apk$" "dialer.*\.(apkm|apks)$" "patches/oneplus_apps/ODialer.apk"
+          fetch_optional_blomp_apk "ODialer" "dialer.*\.apk$" "dialer.*\.apks$" "patches/oneplus_apps/ODialer.apk"
+          if [[ ! -s "patches/oneplus_apps/ODialer.apk" ]]; then
+            DIAL_APKM="$(printf '%s\n' "${BLOMP_FILES}" | grep -iE "dialer.*\.apkm$" | head -n 1 || true)"
+            if [[ -n "${DIAL_APKM}" ]]; then
+              echo "  [BLOMP-MATCH] ODialer (split bundle): '${DIAL_APKM}' -> patches/oneplus_apps/ODialer.apkm"
+              if rclone --config "${RCLONE_CONF}" copyto "${DIR_REMOTE}/${DIAL_APKM}" "patches/oneplus_apps/ODialer.apkm" --stats 15s --stats-one-line && [[ -s "patches/oneplus_apps/ODialer.apkm" ]]; then
+                rm -rf "patches/oneplus_apps/ODialer_splits"
+                mkdir -p "patches/oneplus_apps/ODialer_splits"
+                unzip -q -j -o "patches/oneplus_apps/ODialer.apkm" "base.apk" "split_config.*.apk" -d "patches/oneplus_apps/ODialer_splits" || true
+                if [[ -s "patches/oneplus_apps/ODialer_splits/base.apk" ]]; then
+                  chmod 0644 patches/oneplus_apps/ODialer_splits/*.apk
+                  echo "  [ODIALER-SPLITS] Extracted (original signatures preserved):"
+                  ls -lh patches/oneplus_apps/ODialer_splits/ | sed 's/^/    /'
+                else
+                  rm -rf "patches/oneplus_apps/ODialer_splits"
+                  echo "::warning::Failed to extract base.apk from '${DIAL_APKM}'; 04b_merge_system.sh will keep GoogleDialer."
+                fi
+                rm -f "patches/oneplus_apps/ODialer.apkm"
+              else
+                rm -f "patches/oneplus_apps/ODialer.apkm"
+                echo "::warning::Failed to download ODialer split bundle ('${DIAL_APKM}') from Blomp; 04b_merge_system.sh will keep GoogleDialer."
+              fi
+            fi
+          fi
           fetch_optional_blomp_apk "OplusMessages" "(message|mms).*\.apk$" "(message|mms).*\.(apkm|apks)$" "patches/oneplus_apps/OplusMessages.apk"
 
           rm -f "${RCLONE_CONF}"
