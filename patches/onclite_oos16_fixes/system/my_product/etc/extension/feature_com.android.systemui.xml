@@ -5,7 +5,5 @@
     <app_feature name="com.android.systemui.prevented_screen_burn"/>
     <!-- indicate if the device will be used dark scrim -->
     <app_feature name="com.android.systemui.use_dark_scrim"/>
-    <!-- onclite: disable SystemUI Gaussian & volume panel blur for Adreno 506 performance -->
-    <app_feature name="com.android.systemui.gauss_blur_disabled"/>
-    <app_feature name="com.android.systemui.disable_volume_blur"/>
+    <!-- onclite: removed disable_volume_blur and gauss_blur_disabled to allow static/material blur -->
 </extend_features>

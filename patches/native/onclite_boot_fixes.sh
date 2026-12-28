@@ -18,9 +18,21 @@ settings put global smart_long_charge_protection_guide_open_times 99 >/dev/null 
 settings put global smart_long_charge_protect_guide_open_is_open 1 >/dev/null 2>&1 || true
 settings put global smart_long_charge_protection_guide_open_time 4102444800000 >/dev/null 2>&1 || true
 
-# Disable all blur / material blur / window blur effects (Adreno 506 smoothness)
-settings put global disable_window_blurs 1 >/dev/null 2>&1 || true
-settings put system system_material_blur_enable 0 >/dev/null 2>&1 || true
+# Enable static/material blur while keeping real-time GPU blur props OFF
+settings put system system_material_blur_enable 1 >/dev/null 2>&1 || true
+
+# Ensure Dolby Atmos DMS 2.0 HAL is running and DAP effect chain is attached
+mkdir -p /data/vendor/dolby >/dev/null 2>&1 || true
+chown media:media /data/vendor/dolby >/dev/null 2>&1 || true
+chmod 0770 /data/vendor/dolby >/dev/null 2>&1 || true
+if [ -x /vendor/bin/hw/vendor.dolby.hardware.dms@2.0-service ] && ! pidof vendor.dolby.hardware.dms@2.0-service >/dev/null 2>&1; then
+  /vendor/bin/hw/vendor.dolby.hardware.dms@2.0-service >/dev/null 2>&1 &
+  sleep 3
+  DOLBY_CHAINS="$(dumpsys media.audio_flinger 2>/dev/null | grep -cE '[1-9][0-9]* Effect Chains' || true)"
+  if [ "${DOLBY_CHAINS:-0}" = "0" ]; then
+    killall audioserver >/dev/null 2>&1 || true
+  fi
+fi
 
 # Default Google as Assistant / Voice Interaction / Contextual Search (Circle to Search)
 settings put secure contextual_search_package com.google.android.googlequicksearchbox >/dev/null 2>&1 || true
