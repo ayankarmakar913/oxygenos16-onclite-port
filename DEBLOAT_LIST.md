@@ -1193,7 +1193,7 @@
 | REMOVE | `GPay3.apk` | `my_product/app/GPay3/GPay3.apk` | 69.5 MB | Google Pay wallet app |
 | REMOVE | `Gmail2.apk` | `my_product/app/Gmail2/Gmail2.apk` | 152.8 MB | Google Gmail email client |
 | REMOVE | `GoogleContacts.apk` | `my_product/app/GoogleContacts/GoogleContacts.apk` | 21.9 MB | Google Contacts manager app |
-| REMOVE | `GoogleLens.apk` | `my_product/app/GoogleLens/GoogleLens.apk` | 3.2 MB | Google Lens visual search |
+| KEEP | `GoogleLens.apk` | `my_product/app/GoogleLens/GoogleLens.apk` | 3.2 MB | Google Lens visual search (restored for Circle to Search) |
 | REMOVE | `GoogleWallet.apk` | `my_product/app/GoogleWallet/GoogleWallet.apk` | 17.4 MB | Google Wallet NFC app |
 | KEEP | `LatinImeGoogle.apk` | `my_product/app/LatinImeGoogle/LatinImeGoogle.apk` | 77.0 MB | Gboard Google keyboard app |
 | REMOVE | `Maps.apk` | `my_product/app/Maps/Maps.apk` | 155.7 MB | Google Maps navigation app |
@@ -1225,7 +1225,7 @@
 | --- | --- | --- | --- | --- |
 | REMOVE | `AONService.apk` | `my_product/app/AONService/AONService.apk` | 21.2 MB | Always-On sensing AI service |
 | REMOVE | `Facebook-appmanager.apk` | `my_product/app/Facebook-appmanager/Facebook-appmanager.apk` | 8.2 MB | Facebook preloaded bloat app |
-| REMOVE | `GoogleAssistantShell.apk` | `my_product/app/GoogleAssistantShell/GoogleAssistantShell.apk` | 2.3 MB | Google Assistant shell app |
+| KEEP | `GoogleAssistantShell.apk` | `my_product/app/GoogleAssistantShell/GoogleAssistantShell.apk` | 2.3 MB | Google Assistant shell app (restored for Circle to Search) |
 | KEEP | `SpeechServicesByGoogle.apk` | `my_product/app/SpeechServicesByGoogle/SpeechServicesByGoogle.apk` | 73.6 MB | Google speech TTS/STT engine |
 | REMOVE | `clouddpc.apk` | `my_product/app/clouddpc/clouddpc.apk` | 22.4 MB | Enterprise cloud DPC app |
 | REMOVE | `talkback.apk` | `my_product/app/talkback/talkback.apk` | 42.4 MB | Google TalkBack screen reader |
@@ -1244,7 +1244,7 @@
 | REMOVE | `FamilyLinkParentalControls.apk` | `my_product/priv-app/FamilyLinkParentalControls/FamilyLinkParentalControls.apk` | 28.0 MB | Google Family Link controls |
 | REMOVE | `GoogleOneTimeInitializer.apk` | `my_product/priv-app/GoogleOneTimeInitializer/GoogleOneTimeInitializer.apk` | 1.0 MB | Google one-time setup extra |
 | KEEP | `GoogleRestore.apk` | `my_product/priv-app/GoogleRestore/GoogleRestore.apk` | 29.7 MB | Google cloud restore wizard |
-| REMOVE | `GoogleVelvet_CTS.apk` | `my_product/priv-app/GoogleVelvet_CTS/GoogleVelvet_CTS.apk` | 298.6 MB | Google Search / Assistant app |
+| KEEP | `GoogleVelvet_CTS.apk` | `my_product/priv-app/GoogleVelvet_CTS/GoogleVelvet_CTS.apk` | 298.6 MB | Google Search / Assistant app (restored for Circle to Search) |
 | REMOVE | `PrivateComputeServices.apk` | `my_product/priv-app/PrivateComputeServices/PrivateComputeServices.apk` | 35.5 MB | Google Private Compute AI |
 | REMOVE | `Instant.apk` | `my_region/app/Instant/Instant.apk` | 54.1 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `NOTIFICATION.apk` | `my_region/priv-app/NOTIFICATION/NOTIFICATION.apk` | 5.0 MB | OnePlus/ColorOS stock extra app |

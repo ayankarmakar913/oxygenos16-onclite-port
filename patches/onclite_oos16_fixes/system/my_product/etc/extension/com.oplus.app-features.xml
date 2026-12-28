@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <extend_features>
 	<app_feature name="com.android.launcher.gc_when_user_present" args="boolean:true"/>
+	<app_feature name="com.android.launcher.support_stack_recents" args="boolean:true"/>
 	<app_feature name="camera.scene.notify.max.target.mem" args="String:8|2200-12|2600"/>
 	<app_feature name="com.oplus.battery.unsupport_smartcharge_80w"/>
 	<app_feature name="com.android.launcher.DISABLE_USE_NEW_LAYOUT"/>

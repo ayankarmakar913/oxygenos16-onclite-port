@@ -27,14 +27,14 @@ my_product:app/Chrome64
 my_product:app/GPay3
 my_product:app/Gmail2
 my_product:app/GoogleContacts
-my_product:app/GoogleLens
+# Restored for Circle to Search: my_product:app/GoogleLens (3.2 MB)
 my_product:app/GoogleWallet
 my_product:app/Maps
 my_product:app/Meet
 my_product:app/Photos
 my_product:app/YouTube
 my_product:priv-app/GoogleFiles
-my_product:app/GoogleAssistantShell
+# Restored for Circle to Search: my_product:app/GoogleAssistantShell (2.3 MB)
 my_product:app/talkback
 my_product:del-app-pre/Drive
 my_product:del-app-pre/Drive_del
@@ -59,7 +59,7 @@ my_stock:del-app/YTMusic_del
 my_product:priv-app/AndroidAutoStub
 my_product:priv-app/FamilyLinkParentalControls
 my_product:priv-app/GoogleOneTimeInitializer
-my_product:priv-app/GoogleVelvet_CTS
+# Restored for Circle to Search: my_product:priv-app/GoogleVelvet_CTS (298.6 MB — Google app)
 my_stock:app/ChromePartnerProvider
 my_product:non_overlay/priv-app/GoogleFeedback
 product:app/DeviceStatisticsService

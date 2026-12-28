@@ -21,6 +21,11 @@ settings put global smart_long_charge_protection_guide_open_time 4102444800000 >
 # Enable static/material blur while keeping real-time GPU blur props OFF
 settings put system system_material_blur_enable 1 >/dev/null 2>&1 || true
 
+# Default Google as Assistant / Voice Interaction / Contextual Search (Circle to Search)
+settings put secure contextual_search_package com.google.android.googlequicksearchbox >/dev/null 2>&1 || true
+settings put secure assistant com.google.android.googlequicksearchbox/com.google.android.voiceinteraction.GsaVoiceInteractionService >/dev/null 2>&1 || true
+settings put secure voice_interaction_service com.google.android.googlequicksearchbox/com.google.android.voiceinteraction.GsaVoiceInteractionService >/dev/null 2>&1 || true
+
 # Enable Double-Tap to Wake (DT2W) on Goodix touchscreen (goodix-ts advertises KEY_WAKEUP)
 [ -w /sys/android_touch/wakeup_gesture_enable ] && echo 1 > /sys/android_touch/wakeup_gesture_enable 2>/dev/null || true
 
