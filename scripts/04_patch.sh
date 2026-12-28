@@ -60,7 +60,7 @@ set_prop() {
   rm -f "${tmp}"
 }
 
-# Collect target build.prop files across system, system_ext, and my_product
+# Collect target build.prop files across system, system_ext, my_product, and my_manifest
 TARGET_PROPS=()
 for candidate in \
   "${DONOR_FS_DIR}/system/system/build.prop" \
@@ -68,7 +68,8 @@ for candidate in \
   "${DONOR_FS_DIR}/system_ext/etc/build.prop" \
   "${DONOR_FS_DIR}/system_ext/build.prop" \
   "${DONOR_FS_DIR}/my_product/build.prop" \
-  "${DONOR_FS_DIR}/my_product/etc/build.prop"; do
+  "${DONOR_FS_DIR}/my_product/etc/build.prop" \
+  "${DONOR_FS_DIR}/my_manifest/build.prop"; do
   if [[ -f "${candidate}" ]]; then
     TARGET_PROPS+=("${candidate}")
   fi

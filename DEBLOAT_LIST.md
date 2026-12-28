@@ -1253,7 +1253,7 @@
 | REMOVE | `ARCore.apk` | `my_stock/app/ARCore/ARCore.apk` | 1.1 MB | OnePlus/ColorOS stock extra app |
 | KEEP | `Aod.apk` | `my_stock/app/Aod/Aod.apk` | 41.1 MB | Always-On Display (unused LCD) |
 | DEL-APP | `AssistantScreen.apk` | `my_stock/app/AssistantScreen/AssistantScreen.apk` | 51.2 MB | OnePlus Shelf / Assistant screen |
-| KEEP | `BeaconLink.apk` | `my_stock/app/BeaconLink/BeaconLink.apk` | 35.4 MB | OnePlus offline call / BeaconLink (restored in safe_strip.txt) |
+| REMOVE | `BeaconLink.apk` | `my_stock/app/BeaconLink/BeaconLink.apk` | 35.4 MB | OnePlus offline call extra |
 | REMOVE | `COSA.apk` | `my_stock/app/COSA/COSA.apk` | 11.7 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `ChildrenSpace.apk` | `my_stock/app/ChildrenSpace/ChildrenSpace.apk` | 37.2 MB | OnePlus Kids Space mode |
 | REMOVE | `ChromePartnerProvider.apk` | `my_stock/app/ChromePartnerProvider/ChromePartnerProvider.apk` | 1.3 MB | Chrome partner bookmarks provider |
@@ -1298,7 +1298,7 @@
 | REMOVE | `ColorfulEngine.apk` | `my_stock/priv-app/ColorfulEngine/ColorfulEngine.apk` | 32.5 MB | OnePlus theme color engine |
 | KEEP | `ContentPortal.apk` | `my_stock/priv-app/ContentPortal/ContentPortal.apk` | 17.7 MB | OnePlus Content Portal (restored in safe_strip.txt) |
 | REMOVE | `DRS.apk` | `my_stock/priv-app/DRS/DRS.apk` | 3.2 MB | OnePlus/ColorOS stock extra app |
-| KEEP | `DSF.apk` | `my_stock/priv-app/DSF/DSF.apk` | 8.9 MB | `com.oplus.ndsf` — required by BeaconLink (restored in safe_strip.txt) |
+| REMOVE | `DSF.apk` | `my_stock/priv-app/DSF/DSF.apk` | 8.9 MB | OnePlus/ColorOS stock extra app |
 | KEEP | `DeviceIntegrationService.apk` | `my_stock/priv-app/DeviceIntegrationService/DeviceIntegrationService.apk` | 3.0 MB | Device Connect service (restored in safe_strip.txt) |
 | KEEP | `GlobalSearch.apk` | `my_stock/priv-app/GlobalSearch/GlobalSearch.apk` | 74.2 MB | OnePlus Global Search extra |
 | KEEP | `HeyCast.apk` | `my_stock/priv-app/HeyCast/HeyCast.apk` | 12.8 MB | HeyTap screen casting app |

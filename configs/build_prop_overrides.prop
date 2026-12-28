@@ -30,10 +30,14 @@ persist.sys.oplus.aod.enable=0
 ro.hardware.fp.fod=false
 persist.sys.fp.udfps.enable=0
 
-# Target identity overrides
+# Target identity & About Device branding overrides
 ro.product.system.device=onclite
-ro.product.system.model=Redmi Y3
+ro.product.system.model=Redmi 7/Y3
 ro.product.system.name=onclite
+ro.vendor.oplus.market.name=Redmi 7/Y3
+ro.build.version.oplusrom.display=16.0.5 By Zed On
+ro.build.display.id=CPH2621_16.0.5.1301(EX01) By Zed On
+ro.build.display.id.show=CPH2621_16.0.5.1301(EX01) By Zed On
 
 # Media (fixes media/mediadrm/mediaextractor crash loop & 5s flags_health_check spam)
 ro.mediaserver.64b.enable=true

@@ -236,6 +236,45 @@ jobs:
             "${DONOR_REMOTE}" dl/donor.zip \
             --stats 30s \
             --stats-one-line
+
+          # Auto-lookup optional ODialer & OPlus/ColorOS Messages APKs in the same Blomp folder
+          DONOR_DIR="$(dirname "${DONOR_PATH#/}")"
+          if [[ "${DONOR_DIR}" == "." ]]; then
+            DIR_REMOTE="blomp:${BLOMP_BUCKET}"
+          else
+            DIR_REMOTE="blomp:${BLOMP_BUCKET}/${DONOR_DIR}"
+          fi
+          mkdir -p patches/oneplus_apps
+          echo "Listing files in ${DIR_REMOTE} for optional ODialer / OPlus Messages APKs..."
+          BLOMP_FILES="$(rclone --config "${RCLONE_CONF}" lsf "${DIR_REMOTE}" --files-only || true)"
+          echo "${BLOMP_FILES}" | sed 's/^/  [BLOMP] /'
+
+          fetch_optional_blomp_apk() {
+            local label="$1" pattern="$2" split_pattern="$3" dest="$4"
+            local match split_match
+            match="$(printf '%s\n' "${BLOMP_FILES}" | grep -iE "${pattern}" | head -n 1 || true)"
+            if [[ -n "${match}" ]]; then
+              echo "  [BLOMP-MATCH] ${label}: '${match}' -> ${dest}"
+              if rclone --config "${RCLONE_CONF}" copyto "${DIR_REMOTE}/${match}" "${dest}" --stats 15s --stats-one-line && [[ -s "${dest}" ]]; then
+                chmod 0644 "${dest}"
+                ls -lh "${dest}"
+              else
+                rm -f "${dest}"
+                echo "::warning::Failed to download ${label} ('${match}') from Blomp; 04b_merge_system.sh will keep the Google fallback."
+              fi
+              return 0
+            fi
+            split_match="$(printf '%s\n' "${BLOMP_FILES}" | grep -iE "${split_pattern}" | head -n 1 || true)"
+            if [[ -n "${split_match}" ]]; then
+              echo "::warning::${label} only found as split bundle ('${split_match}'); skipping so 04b_merge_system.sh keeps the Google fallback."
+            else
+              echo "::warning::No matching APK found for ${label} in ${DIR_REMOTE}; 04b_merge_system.sh will keep the Google fallback."
+            fi
+          }
+
+          fetch_optional_blomp_apk "ODialer" "dialer.*\.apk$" "dialer.*\.(apkm|apks)$" "patches/oneplus_apps/ODialer.apk"
+          fetch_optional_blomp_apk "OplusMessages" "(message|mms).*\.apk$" "(message|mms).*\.(apkm|apks)$" "patches/oneplus_apps/OplusMessages.apk"
+
           rm -f "${RCLONE_CONF}"
           ls -lh dl/donor.zip
 
