@@ -65,7 +65,7 @@ if [[ ${#INV_PARTS[@]} -gt 0 ]]; then
   log "=== INVENTORY: Top 50 largest directories (my_product, my_stock, system_ext, product) ==="
   du -m --max-depth=3 "${INV_PARTS[@]}" 2>/dev/null \
     | sort -rn \
-    | head -n 50 \
+    | awk 'NR<=50' \
     | sed "s|${DONOR_FS_DIR}/||" \
     | tee -a "${REPORT_FILE}"
 
@@ -75,7 +75,7 @@ if [[ ${#INV_PARTS[@]} -gt 0 ]]; then
     \( -iname '*.apk' -o -iname '*.bin' -o -iname '*.tflite' -o -iname '*.onnx' -o -iname '*.gguf' -o -iname '*.mp4' -o -iname '*.zip' -o -iname '*.dat' -o -iname '*.so' -o -iname '*.pb' \) \
     -printf '%s\t%p\n' 2>/dev/null \
     | sort -rn \
-    | head -n 50 \
+    | awk 'NR<=50' \
     | awk -F'\t' -v base="${DONOR_FS_DIR}/" '{sub(base, "", $2); printf "%7.1f MB\t%s\n", $1/1048576, $2}' \
     | tee -a "${REPORT_FILE}"
 
@@ -85,7 +85,7 @@ if [[ ${#INV_PARTS[@]} -gt 0 ]]; then
     \( -path '*/app/*' -o -path '*/priv-app/*' -o -path '*/del-app/*' -o -path '*/preload/*' -o -path '*/media/*' \) \
     -exec du -sm {} + 2>/dev/null \
     | sort -rn \
-    | head -n 120 \
+    | awk 'NR<=120' \
     | sed "s|${DONOR_FS_DIR}/||" \
     | tee -a "${REPORT_FILE}"
 
