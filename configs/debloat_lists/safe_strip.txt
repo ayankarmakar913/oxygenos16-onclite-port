@@ -13,7 +13,7 @@
 #     OPSynergy (priv-app), SmartSideBar, HeyCast, Aod, OPWidget*, GlobalSearch,
 #     WallpaperChooser, Wallpapers, Pictorial*, OplusGames, OPBreathMode*,
 #     MyDevices, AIWriter, OppoTranslationService
-#   - LineageOS Aperture (replaces removed OplusCamera; staged by 04b if available)
+#   - OplusCamera (kept for debugging/bring-up; Aperture also staged by 04b if available)
 #
 # KEPT AS UNINSTALLABLE PRELOADED APPS (my_stock/del-app/):
 #   - AssistantScreen (moved from my_stock/app -> my_stock/del-app by 04b)
@@ -74,7 +74,7 @@ my_product:priv-app/PrivateComputeServices
 my_stock:app/OcrScanner
 my_stock:non_overlay/app/OBrain
 my_stock:priv-app/AIUnit
-# Restored for Live Alerts (Fluid Cloud): my_stock:priv-app/Metis (21.6 MB)
+my_stock:priv-app/Metis
 my_stock:priv-app/dmp
 system_ext:priv-app/DeepThinker
 
@@ -95,7 +95,7 @@ my_product:app/clouddpc
 # ---------------------------------------------------------------------------
 # 4. OnePlus Bloatware & Unneeded Extras
 # ---------------------------------------------------------------------------
-my_product:app/OplusCamera
+# Kept for camera bring-up/debugging: my_product:app/OplusCamera (154.1 MB)
 my_stock:app/Browser
 my_stock:app/ARCore
 my_stock:app/ChildrenSpace

@@ -1198,7 +1198,7 @@
 | KEEP | `LatinImeGoogle.apk` | `my_product/app/LatinImeGoogle/LatinImeGoogle.apk` | 77.0 MB | Gboard Google keyboard app |
 | REMOVE | `Maps.apk` | `my_product/app/Maps/Maps.apk` | 155.7 MB | Google Maps navigation app |
 | REMOVE | `Meet.apk` | `my_product/app/Meet/Meet.apk` | 110.7 MB | Google Meet video calling |
-| REMOVE | `OplusCamera.apk` | `my_product/app/OplusCamera/OplusCamera.apk` | 154.1 MB | Stock OnePlus Camera app |
+| KEEP | `OplusCamera.apk` | `my_product/app/OplusCamera/OplusCamera.apk` | 154.1 MB | Stock OnePlus Camera app (kept for bring-up/debugging) |
 | REMOVE | `Photos.apk` | `my_product/app/Photos/Photos.apk` | 153.5 MB | Google Photos gallery app |
 | REMOVE | `YouTube.apk` | `my_product/app/YouTube/YouTube.apk` | 114.5 MB | Google YouTube video app |
 | KEEP | `GoogleDialer.apk` | `my_product/priv-app/GoogleDialer/GoogleDialer.apk` | 83.0 MB | Google Phone dialer app |
@@ -1308,7 +1308,7 @@
 | REMOVE | `LockAssistant.apk` | `my_stock/priv-app/LockAssistant/LockAssistant.apk` | 12.1 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `MDSService.apk` | `my_stock/priv-app/MDSService/MDSService.apk` | 6.3 MB | OnePlus/ColorOS stock extra app |
 | REMOVE | `MediaTurbo.apk` | `my_stock/priv-app/MediaTurbo/MediaTurbo.apk` | 6.5 MB | OnePlus/ColorOS stock extra app |
-| KEEP | `Metis.apk` | `my_stock/priv-app/Metis/Metis.apk` | 21.6 MB | Oplus AI context engine (restored for Live Alerts / Fluid Cloud) |
+| REMOVE | `Metis.apk` | `my_stock/priv-app/Metis/Metis.apk` | 21.6 MB | Oplus AI context engine (Live Alerts / Fluid Cloud skipped) |
 | KEEP | `MyDevices.apk` | `my_stock/priv-app/MyDevices/MyDevices.apk` | 27.2 MB | OnePlus My Devices hub |
 | REMOVE | `OPMemberShip.apk` | `my_stock/priv-app/OPMemberShip/OPMemberShip.apk` | 32.2 MB | OnePlus membership store app |
 | KEEP | `OPSynergy.apk` | `my_stock/priv-app/OPSynergy/OPSynergy.apk` | 57.3 MB | OnePlus multi-screen synergy |
