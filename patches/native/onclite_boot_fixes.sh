@@ -23,8 +23,9 @@ settings put system system_material_blur_enable 1 >/dev/null 2>&1 || true
 
 # Ensure Dolby Atmos DMS 2.0 HAL is running and DAP effect chain is attached
 mkdir -p /data/vendor/dolby >/dev/null 2>&1 || true
-chown media:media /data/vendor/dolby >/dev/null 2>&1 || true
+chown -R media:media /data/vendor/dolby >/dev/null 2>&1 || true
 chmod 0770 /data/vendor/dolby >/dev/null 2>&1 || true
+chmod 0660 /data/vendor/dolby/* >/dev/null 2>&1 || true
 if [ -x /vendor/bin/hw/vendor.dolby.hardware.dms@2.0-service ] && ! pidof vendor.dolby.hardware.dms@2.0-service >/dev/null 2>&1; then
   /vendor/bin/hw/vendor.dolby.hardware.dms@2.0-service >/dev/null 2>&1 &
   sleep 3
