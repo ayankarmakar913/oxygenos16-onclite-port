@@ -2,13 +2,14 @@
 # 04e_patch_apks_smali.sh — Deterministic native smali patcher for OxygenOS 16 on onclite.
 #
 # Runs in two phases (enabled by default; set ONCLITE_SMALI_PATCH_ENABLE=0 to skip):
-#   Phase 1 — APK signature-verification bypass (scoped) in services.jar / framework.jar:
+#   Phase 1 — APK signature-verification bypass (CorePatch-style) in services.jar / framework.jar:
+#     - SigningDetails.checkCapability / checkCapabilityRecover / hasCommonAncestor -> true
+#       (required so re-signed SystemUI.apk receives INTERACT_ACROSS_USERS_FULL & signature perms)
+#     - ReconcilePackageUtils.ALLOW_NON_PRELOADS_SYSTEM_SHAREDUIDS -> true
+#       (prevents INSTALL_PARSE_FAILED_BAD_SHARED_USER_ID for non-preload sharedUserId apps like Termux)
 #     - ApkSignatureVerifier.getMinimumSignatureSchemeVersionForTargetSdk -> 1
 #     - PackageManagerServiceUtils.compareSignatures -> 0 (SIGNATURE_MATCH)
 #     - PackageManagerServiceUtils.matchSignaturesCompat / matchSignaturesRecover -> true
-#     - Note: SigningDetails.checkCapability/checkCapabilityRecover/hasCommonAncestor are
-#       intentionally NOT stubbed so ReconcilePackageUtils does not treat non-preload apps
-#       with android:sharedUserId (e.g. Termux) as platform-signed.
 #   Phase 2 — All 4 HookEntry.java hooks ported natively into donor APKs:
 #     1. Battery.apk       (com.oplus.battery)    -> Lo7/j;->M0()V = return-void (80% popup)
 #     2. SystemUI.apk      (com.android.systemui) -> OplusAddBatteryStatus (charging bolt)
@@ -236,9 +237,36 @@ RET_ZERO = "    .registers 6\n    const/4 v0, 0x0\n    return v0\n"
 RET_ONE_INT = "    .registers 4\n    const/4 v0, 0x1\n    return v0\n"
 
 if patch_id == "sigbypass":
-    # Do NOT stub SigningDetails.checkCapability/checkCapabilityRecover/hasCommonAncestor:
-    # forcing checkCapability(..., 4) to true makes ReconcilePackageUtils reject every
-    # non-preload app declaring android:sharedUserId (e.g. Termux) as "signed with platform signature".
+    # Restore SigningDetails stubs so re-signed system APKs (SystemUI.apk, etc.) keep
+    # signature-level permissions like INTERACT_ACROSS_USERS_FULL.
+    replace_all_methods("android/content/pm/SigningDetails.smali", [
+        (r"checkCapability\(Landroid/content/pm/SigningDetails;I\)Z", RET_TRUE),
+        (r"checkCapabilityRecover\(Landroid/content/pm/SigningDetails;I\)Z", RET_TRUE),
+        (r"hasCommonAncestor\(Landroid/content/pm/SigningDetails;\)Z", RET_TRUE),
+    ])
+    # Pair with ALLOW_NON_PRELOADS_SYSTEM_SHAREDUIDS = true in ReconcilePackageUtils.<clinit>()
+    # so non-preload apps with android:sharedUserId (e.g. Termux) are not rejected.
+    rpu_path = os.path.join(root, "com", "android", "server", "pm", "ReconcilePackageUtils.smali")
+    if os.path.isfile(rpu_path):
+        rpu_src = read_text(rpu_path)
+        rpu_pat = re.compile(
+            r"(const/4\s+([vp]\d+),\s*)0x0(\s*\n\s*sput-boolean\s+\2,\s*Lcom/android/server/pm/ReconcilePackageUtils;->ALLOW_NON_PRELOADS_SYSTEM_SHAREDUIDS:Z)"
+        )
+        rpu_new, n_sub = rpu_pat.subn(r"\g<1>0x1\g<3>", rpu_src)
+        if n_sub == 0:
+            # Handle case where ALLOW_NON_PRELOADS_SYSTEM_SHAREDUIDS is initialized in <clinit> differently
+            clinit_pat = re.compile(r"(^\.method [^\n]*constructor <clinit>\(\)V\n.*?)(^\s*return-void\s*\n^\.end method$)", re.M | re.S)
+            if "ALLOW_NON_PRELOADS_SYSTEM_SHAREDUIDS:Z" in rpu_src and clinit_pat.search(rpu_src):
+                rpu_new = clinit_pat.sub(
+                    r"\g<1>    const/4 v0, 0x1\n    sput-boolean v0, Lcom/android/server/pm/ReconcilePackageUtils;->ALLOW_NON_PRELOADS_SYSTEM_SHAREDUIDS:Z\n\g<2>",
+                    rpu_src,
+                    count=1,
+                )
+                n_sub = 1
+        if n_sub > 0 and rpu_new != rpu_src:
+            write_text(rpu_path, rpu_new)
+            changed = True
+            print("    [RPU] Set ReconcilePackageUtils.ALLOW_NON_PRELOADS_SYSTEM_SHAREDUIDS = true")
     replace_all_methods("android/util/apk/ApkSignatureVerifier.smali", [
         (r"getMinimumSignatureSchemeVersionForTargetSdk\(I\)I", RET_ONE_INT),
     ])
