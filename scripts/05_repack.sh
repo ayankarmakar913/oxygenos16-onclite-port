@@ -736,6 +736,20 @@ if [[ "${PACKAGE_FORMAT}" == "datbr" ]]; then
     git clone --depth=1 https://github.com/xpirt/img2sdat.git /tmp/img2sdat
     IMG2SDAT_PY="/tmp/img2sdat/img2sdat.py"
   fi
+  # Python 3.12+ removed the stdlib `imp` module; guard top-level import in img2sdat's common.py
+  IMG2SDAT_COMMON="$(dirname "${IMG2SDAT_PY}")/common.py"
+  if [[ -f "${IMG2SDAT_COMMON}" ]] && grep -qE '^import imp$' "${IMG2SDAT_COMMON}"; then
+    python3 - "${IMG2SDAT_COMMON}" <<'PY'
+import sys
+p = sys.argv[1]
+with open(p, "r", encoding="utf-8") as f:
+    s = f.read()
+s = s.replace("import imp\n", "try:\n  import imp\nexcept ModuleNotFoundError:\n  imp = None\n", 1)
+with open(p, "w", encoding="utf-8") as f:
+    f.write(s)
+PY
+    echo "[datbr] Patched ${IMG2SDAT_COMMON} for Python 3.12+ (guarded removed 'imp' import)"
+  fi
 
   cp -f "${EDIFY_UB}" "${STAGE_DIR}/META-INF/com/google/android/update-binary"
   chmod 0755 "${STAGE_DIR}/META-INF/com/google/android/update-binary"
