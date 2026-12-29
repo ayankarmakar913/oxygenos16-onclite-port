@@ -23,7 +23,7 @@ EROFS_ALGO="${EROFS_ALGO:-lz4hc,12}"
 SYSTEM_LIMIT_MB="${SYSTEM_LIMIT_MB:-8192}"
 PACKAGE_FORMAT="${PACKAGE_FORMAT:-img}"
 DECIMAL_5GB_BYTES=5000000000
-BINARY_5GIB_BYTES=8053063680
+BINARY_5GIB_BYTES=$(( SYSTEM_LIMIT_MB * 1024 * 1024 ))
 
 DONOR_FS_DIR="${WORK_DIR}/donor_fs"
 SYS_ROOT="${DONOR_FS_DIR}/system"
@@ -638,9 +638,9 @@ else
 fi
 
 if (( SYS_BYTES <= BINARY_5GIB_BYTES && SYS_MIB <= SYSTEM_LIMIT_MB )); then
-  log_size "vs Binary 7.5 GiB (${SYSTEM_LIMIT_MB} MiB / 8,053,063,680 B): FITS with $(( (-BIN_DELTA_BYTES) / 1048576 )) MiB headroom."
+  log_size "vs Binary limit (${SYSTEM_LIMIT_MB} MiB / ${BINARY_5GIB_BYTES} B): FITS with $(( (-BIN_DELTA_BYTES) / 1048576 )) MiB headroom."
 else
-  log_size "ERROR: OVER Binary 7.5 GiB (${SYSTEM_LIMIT_MB} MiB) limit! Aborting build."
+  log_size "ERROR: OVER Binary limit (${SYSTEM_LIMIT_MB} MiB / ${BINARY_5GIB_BYTES} B)! Aborting build."
   exit 1
 fi
 
@@ -716,7 +716,7 @@ Base: LineageOS 23.2 (Android 16) onclite (vendor [no avb], boot [stock kernel, 
 Build Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)
 Package Format: ${PACKAGE_FORMAT}
 System Filesystem: ${FS_TYPE}${ACTIVE_ER_ALGO:+ (-z ${ACTIVE_ER_ALGO})}
-Merged system.img: ${SYS_BYTES} bytes (${SYS_MIB} MiB) vs 4,768 MiB (5 GB decimal) / ${SYSTEM_LIMIT_MB} MiB (5 GiB binary)
+Merged system.img: ${SYS_BYTES} bytes (${SYS_MIB} MiB) vs 4,768 MiB (5 GB decimal) / ${SYSTEM_LIMIT_MB} MiB (binary limit)
 Included partitions: system, vendor, boot, dtbo, vbmeta (NO firmware/modem/bootloader)
 EOF
 
