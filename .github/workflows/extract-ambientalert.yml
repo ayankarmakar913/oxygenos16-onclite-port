@@ -1,0 +1,100 @@
+name: Extract ambientalert.apk (Temporary)
+
+on:
+  workflow_dispatch:
+    inputs:
+      donor_path:
+        description: 'Path inside Blomp bucket'
+        required: false
+        type: string
+        default: 'roms/CPH2621_OOS16.zip'
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    name: Extract ambientalert.apk from CPH2621 my_stock
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        env:
+          MIN_FREE_GB: '25'
+        run: bash scripts/01_cleanup_runner.sh
+
+      - name: Install tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends rclone erofs-utils e2fsprogs p7zip-full unzip jq curl ca-certificates
+          PDG_URL="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" 'https://api.github.com/repos/ssut/payload-dumper-go/releases/latest' \
+            | jq -r '.assets[]?.browser_download_url | select(test("linux_amd64\\.tar\\.gz$"))' | head -n 1)"
+          mkdir -p /tmp/pdg
+          curl -fsSL "${PDG_URL}" -o /tmp/pdg/pdg.tar.gz
+          tar -xzf /tmp/pdg/pdg.tar.gz -C /tmp/pdg
+          sudo install -m 0755 "$(find /tmp/pdg -type f -name 'payload-dumper-go' | head -n 1)" /usr/local/bin/payload-dumper-go
+          rm -rf /tmp/pdg
+
+      - name: Pull my_stock and extract ambientalert.apk
+        env:
+          BLOMP_ACCESS_KEY: ${{ secrets.BLOMP_ACCESS_KEY }}
+          BLOMP_SECRET_KEY: ${{ secrets.BLOMP_SECRET_KEY }}
+          BLOMP_BUCKET: ${{ secrets.BLOMP_BUCKET }}
+          DONOR_PATH: ${{ inputs.donor_path }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl imgs fs/my_stock out
+          RCLONE_CONF="$(mktemp)"
+          trap 'rm -f "${RCLONE_CONF}"' EXIT
+          cat > "${RCLONE_CONF}" <<EOF
+          [blomp]
+          type = s3
+          provider = Other
+          access_key_id = ${BLOMP_ACCESS_KEY}
+          secret_access_key = ${BLOMP_SECRET_KEY}
+          region = us-east-1
+          endpoint = https://storage.blomp.com
+          force_path_style = true
+          no_check_bucket = true
+          EOF
+
+          rclone --config "${RCLONE_CONF}" copyto "blomp:${BLOMP_BUCKET}/${DONOR_PATH#/}" dl/donor.zip --stats 30s --stats-one-line
+          rm -f "${RCLONE_CONF}"
+
+          7z e -y dl/donor.zip payload.bin -odl >/dev/null
+          rm -f dl/donor.zip
+
+          payload-dumper-go -o imgs -p my_stock dl/payload.bin
+          rm -rf dl
+
+          if fsck.erofs --extract=fs/my_stock --force imgs/my_stock.img >/dev/null 2>&1; then
+            echo "Extracted my_stock via erofs"
+          else
+            sudo mount -o ro,loop imgs/my_stock.img fs/my_stock
+            echo "Mounted my_stock ro"
+          fi
+
+          APK="$(find fs/my_stock -type f -iname 'ambientalert.apk' | head -n 1 || true)"
+          if [[ -z "${APK}" ]]; then
+            echo "ERROR: ambientalert.apk not found inside my_stock!" >&2
+            find fs/my_stock -maxdepth 3 -iname '*ambient*' -o -iname '*livealert*' || true
+            exit 1
+          fi
+          echo "Found: ${APK}"
+          cp -f "${APK}" out/ambientalert.apk
+          ls -lh out/ambientalert.apk
+          sha256sum out/ambientalert.apk
+
+      - name: Upload ambientalert.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ambientalert-apk
+          path: out/ambientalert.apk
+          retention-days: 3
