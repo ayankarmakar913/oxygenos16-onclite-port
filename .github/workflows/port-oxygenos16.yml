@@ -397,7 +397,7 @@ jobs:
           PACKAGE_FORMAT: ${{ inputs.package_format }}
           REPACK_FS: ${{ inputs.repack_fs }}
           EROFS_ALGO: ${{ inputs.erofs_algo }}
-          SYSTEM_LIMIT_MB: '7680'
+          SYSTEM_LIMIT_MB: '8192'
         run: |
           set -euo pipefail
           DONOR_BASE="$(basename "${DONOR_PATH}")"
