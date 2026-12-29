@@ -22,6 +22,14 @@ on:
           - gofile
           - pixeldrain
           - split_release
+      package_format:
+        description: 'Flashable zip payload format (img = raw images, datbr = .new.dat.br)'
+        required: false
+        type: choice
+        default: 'img'
+        options:
+          - img
+          - datbr
       repack_fs:
         description: 'Filesystem format for repacked dynamic/system partitions'
         required: false
@@ -386,6 +394,7 @@ jobs:
         env:
           DONOR_PATH: ${{ inputs.donor_path }}
           UPLOAD_TARGET: ${{ inputs.upload_target }}
+          PACKAGE_FORMAT: ${{ inputs.package_format }}
           REPACK_FS: ${{ inputs.repack_fs }}
           EROFS_ALGO: ${{ inputs.erofs_algo }}
           SYSTEM_LIMIT_MB: '7680'
@@ -395,7 +404,13 @@ jobs:
           DONOR_TAG="$(printf '%s' "${DONOR_BASE}" | grep -oE 'CPH[0-9]+' | head -n 1 || true)"
           DONOR_TAG="${DONOR_TAG:-${DONOR_BASE%%_*}}"
           export DONOR_TAG
-          echo "Using DONOR_TAG=${DONOR_TAG}, EROFS_ALGO=${EROFS_ALGO}"
+          export PACKAGE_FORMAT="${PACKAGE_FORMAT:-img}"
+          echo "Using DONOR_TAG=${DONOR_TAG}, EROFS_ALGO=${EROFS_ALGO}, PACKAGE_FORMAT=${PACKAGE_FORMAT}"
+
+          if [[ "${PACKAGE_FORMAT}" == "datbr" && ! -f /tmp/img2sdat/img2sdat.py ]]; then
+            echo "Cloning xpirt/img2sdat for .new.dat.br conversion..."
+            git clone --depth=1 https://github.com/xpirt/img2sdat.git /tmp/img2sdat
+          fi
 
           SPLIT_FLAG=""
           if [[ "${UPLOAD_TARGET}" == "split_release" ]]; then

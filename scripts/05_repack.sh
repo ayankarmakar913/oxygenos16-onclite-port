@@ -21,6 +21,7 @@ fi
 DONOR_TAG="${DONOR_TAG:-CPH2621}"
 EROFS_ALGO="${EROFS_ALGO:-lz4hc,12}"
 SYSTEM_LIMIT_MB="${SYSTEM_LIMIT_MB:-7680}"
+PACKAGE_FORMAT="${PACKAGE_FORMAT:-img}"
 DECIMAL_5GB_BYTES=5000000000
 BINARY_5GIB_BYTES=8053063680
 
@@ -33,7 +34,11 @@ BEFORE_TSV="${WORK_DIR}/partition_sizes_before.tsv"
 AFTER_TSV="${WORK_DIR}/partition_sizes_after.tsv"
 SIZE_REPORT="${WORK_DIR}/size_report.txt"
 BUILD_DATE="$(date -u +%Y%m%d)"
-OUT_ZIP="${OUT_DIR}/OOS16_${DONOR_TAG}_onclite_${BUILD_DATE}.zip"
+if [[ "${PACKAGE_FORMAT}" == "datbr" ]]; then
+  OUT_ZIP="${OUT_DIR}/OOS16_${DONOR_TAG}_onclite_${BUILD_DATE}_datbr.zip"
+else
+  OUT_ZIP="${OUT_DIR}/OOS16_${DONOR_TAG}_onclite_${BUILD_DATE}.zip"
+fi
 
 mkdir -p "${OUT_DIR}" "${STAGE_DIR}/images" "${STAGE_DIR}/META-INF/com/google/android"
 : > "${SIZE_REPORT}"
@@ -709,11 +714,80 @@ cat > "${STAGE_DIR}/PORT_INFO.txt" <<EOF
 ROM: OxygenOS 16 (${DONOR_TAG}) -> Redmi Y3 (onclite) [A-only merged ${FS_TYPE} system.img]
 Base: LineageOS 23.2 (Android 16) onclite (vendor [no avb], boot [stock kernel, permissive, no avb], dtbo, vbmeta [flags=3])
 Build Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)
+Package Format: ${PACKAGE_FORMAT}
 System Filesystem: ${FS_TYPE}${ACTIVE_ER_ALGO:+ (-z ${ACTIVE_ER_ALGO})}
 Merged system.img: ${SYS_BYTES} bytes (${SYS_MIB} MiB) vs 4,768 MiB (5 GB decimal) / ${SYSTEM_LIMIT_MB} MiB (5 GiB binary)
 Included partitions: system, vendor, boot, dtbo, vbmeta (NO firmware/modem/bootloader)
 EOF
 
+if [[ "${PACKAGE_FORMAT}" == "datbr" ]]; then
+  echo "=== Converting system.img and vendor.img to .new.dat.br ==="
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+  EDIFY_UB="${REPO_ROOT}/patches/datbr/update-binary"
+  IMG2SDAT_PY="${IMG2SDAT_PY:-/tmp/img2sdat/img2sdat.py}"
+
+  if [[ ! -f "${EDIFY_UB}" ]]; then
+    echo "ERROR: Edify update-binary not found at ${EDIFY_UB}!" >&2
+    exit 1
+  fi
+  if [[ ! -f "${IMG2SDAT_PY}" ]]; then
+    echo "Cloning xpirt/img2sdat for .new.dat.br conversion..."
+    git clone --depth=1 https://github.com/xpirt/img2sdat.git /tmp/img2sdat
+    IMG2SDAT_PY="/tmp/img2sdat/img2sdat.py"
+  fi
+
+  cp -f "${EDIFY_UB}" "${STAGE_DIR}/META-INF/com/google/android/update-binary"
+  chmod 0755 "${STAGE_DIR}/META-INF/com/google/android/update-binary"
+  echo "[datbr] Bundled Edify update-binary ($(stat -c%s "${EDIFY_UB}") bytes)"
+
+  UPDATER_SCRIPT="${STAGE_DIR}/META-INF/com/google/android/updater-script"
+  cat > "${UPDATER_SCRIPT}" <<'EDIFY_HEAD'
+ui_print("******************************************");
+ui_print("  OxygenOS 16 Port for Redmi Y3 (onclite) ");
+ui_print("******************************************");
+EDIFY_HEAD
+
+  for part in system vendor; do
+    img="${STAGE_DIR}/images/${part}.img"
+    if [[ -f "${img}" ]]; then
+      echo "[datbr] Converting ${part}.img -> ${part}.new.dat.br ..."
+      if file "${img}" | grep -qi "sparse"; then
+        sparse_img="${img}"
+      else
+        sparse_img="${WORK_DIR}/${part}_sparse.img"
+        img2simg "${img}" "${sparse_img}"
+        rm -f "${img}"
+      fi
+      python3 "${IMG2SDAT_PY}" "${sparse_img}" -v 4 -p "${part}" -o "${STAGE_DIR}"
+      rm -f "${sparse_img}"
+      brotli -q 6 -j "${STAGE_DIR}/${part}.new.dat"
+      ls -lh "${STAGE_DIR}/${part}.new.dat.br" "${STAGE_DIR}/${part}.transfer.list"
+      if [[ "${part}" == "system" ]]; then
+        printf '%s\n' \
+          'ui_print("Flashing system...");' \
+          'block_image_update("/dev/block/bootdevice/by-name/system", package_extract_file("system.transfer.list"), "system.new.dat.br", "system.patch.dat") || abort("E1001: Failed to update system image.");' >> "${UPDATER_SCRIPT}"
+      else
+        printf '%s\n' \
+          'ui_print("Flashing vendor...");' \
+          'block_image_update("/dev/block/bootdevice/by-name/vendor", package_extract_file("vendor.transfer.list"), "vendor.new.dat.br", "vendor.patch.dat") || abort("E2001: Failed to update vendor image.");' >> "${UPDATER_SCRIPT}"
+      fi
+    else
+      echo "WARNING: ${part}.img not found for dat.br conversion!" >&2
+    fi
+  done
+
+  for part in vbmeta dtbo boot; do
+    img="${STAGE_DIR}/images/${part}.img"
+    if [[ -f "${img}" ]]; then
+      mv -f "${img}" "${STAGE_DIR}/${part}.img"
+      printf 'ui_print("Flashing %s...");\n' "${part}" >> "${UPDATER_SCRIPT}"
+      printf 'package_extract_file("%s.img", "/dev/block/bootdevice/by-name/%s");\n' "${part}" "${part}" >> "${UPDATER_SCRIPT}"
+    fi
+  done
+  printf 'ui_print("Done!");\n' >> "${UPDATER_SCRIPT}"
+  rmdir "${STAGE_DIR}/images" 2>/dev/null || true
+else
 # Write real TWRP/OrangeFox-flashable update-binary targeting A-only onclite block paths
 cat > "${STAGE_DIR}/META-INF/com/google/android/update-binary" <<'EOF'
 #!/sbin/sh
@@ -820,6 +894,62 @@ chmod 0755 "${STAGE_DIR}/META-INF/com/google/android/update-binary"
 cat > "${STAGE_DIR}/META-INF/com/google/android/updater-script" <<'EOF'
 # Dummy updater-script (all flashing logic lives in update-binary)
 EOF
+
+# Also bundle a safe fastboot flasher script for raw img zips
+cat > "${STAGE_DIR}/flash_fastboot.sh" <<'EOF'
+#!/usr/bin/env sh
+# Fastboot flasher for OxygenOS 16 (CPH2621) A-only port on Redmi 7 / Y3 (onclite / onc)
+set -eu
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+IMG_DIR="${SCRIPT_DIR}/images"
+
+command -v fastboot >/dev/null 2>&1 || {
+  echo "ERROR: 'fastboot' not found in PATH." >&2
+  exit 1
+}
+
+[ -d "${IMG_DIR}" ] || {
+  echo "ERROR: Missing images/ directory at ${IMG_DIR}." >&2
+  exit 1
+}
+
+echo "Waiting for fastboot device..."
+PROD="$(fastboot getvar product 2>&1 | awk -F': ' '/^product:/ {print $2; exit}' | tr -d '\r' || true)"
+echo "Detected product: ${PROD:-unknown}"
+case "${PROD}" in
+  onclite|onc)
+    ;;
+  *)
+    echo "ERROR: Unsupported device '${PROD:-unknown}'. Expected 'onclite' or 'onc'." >&2
+    exit 1
+    ;;
+esac
+
+# Flash boot LAST so an interrupted write leaves the previous boot image intact.
+flash_img() {
+  part="$1"
+  img="${IMG_DIR}/${part}.img"
+  [ -f "${img}" ] || return 0
+  echo "Flashing ${part} (${img})..."
+  fastboot flash "${part}" "${img}"
+}
+
+flash_img vbmeta
+flash_img dtbo
+flash_img vendor
+flash_img system
+flash_img boot
+
+echo "========================================"
+echo " Fastboot flash complete!"
+echo " Tip: run 'fastboot -w' ONLY if doing a"
+echo " clean flash from another ROM."
+echo " Reboot with: fastboot reboot"
+echo "========================================"
+EOF
+chmod 0755 "${STAGE_DIR}/flash_fastboot.sh"
+fi
 
 echo "=== Packaging TWRP/OrangeFox-flashable zip (STORE -0 for fast reliable streaming): ${OUT_ZIP} ==="
 (
